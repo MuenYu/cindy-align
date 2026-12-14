@@ -1,0 +1,164 @@
+/* Align base style: injected into every Align page.
+ *
+ * Everything sits in the `align-base` cascade layer. Unlayered page CSS always wins over
+ * layered CSS, whatever its specificity, so any style the AI writes replaces these
+ * defaults; the defaults only fill in what the page leaves unset.
+ *
+ * Colours are tokens built with light-dark(): they follow the system theme, or the
+ * `color-scheme` of the nearest element that sets one.
+ */
+@layer align-base {
+  :root {
+    color-scheme: light dark;
+
+    --a-bg: light-dark(#ffffff, #17181c);
+    --a-surface: light-dark(#f6f8fa, #202228);
+    --a-fg: light-dark(#1f2328, #e6e8eb);
+    --a-muted: light-dark(#59636e, #9ba3ad);
+    --a-line: light-dark(#d1d9e0, #353941);
+    --a-accent: light-dark(#0969da, #5ba4ff);
+
+    /* Semantic tones: the same meaning always looks the same. */
+    --a-decide-fg: light-dark(#7a4b00, #f3c35b);
+    --a-decide-bg: light-dark(#fff6dc, #2e2410);
+    --a-decide-line: light-dark(#e2ad2f, #8a6514);
+    --a-risk-fg: light-dark(#a40e26, #ff8f9b);
+    --a-risk-bg: light-dark(#ffeef0, #33161a);
+    --a-risk-line: light-dark(#ee9aa6, #8e3340);
+    --a-agree-fg: light-dark(#116329, #6fdd8b);
+    --a-agree-bg: light-dark(#e8f7ec, #12291a);
+    --a-agree-line: light-dark(#8fd3a2, #2f6b40);
+    --a-change-fg: light-dark(#0a55b8, #7cb6ff);
+    --a-change-bg: light-dark(#e8f1ff, #13233b);
+    --a-change-line: light-dark(#8fb8f2, #2d5a93);
+
+    --a-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  html {
+    background: var(--a-bg);
+    color: var(--a-fg);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0 auto;
+    /* A centred reading column: wide enough for tables and side-by-side cards, narrow
+       enough that a line of prose stays easy to follow. Padding grows with the window. */
+    max-width: 48rem;
+    padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 5vw, 3rem) 6rem; /* bottom room for the toolbar */
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Noto Sans CJK SC", "Segoe UI", "Helvetica Neue", sans-serif;
+    overflow-wrap: break-word;
+    text-autospace: normal; /* space between CJK and Latin where supported */
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---- type ---- */
+  h1, h2, h3, h4 { line-height: 1.35; font-weight: 700; }
+  h1 { font-size: 1.75rem; margin: 0 0 .5rem; letter-spacing: -.01em; }
+  h2 { font-size: 1.3rem; margin: 2.4rem 0 .8rem; }
+  h3 { font-size: 1.08rem; margin: 1.8rem 0 .5rem; }
+  h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; }
+  p { margin: 0 0 1em; }
+  strong, b { font-weight: 650; }
+  a { color: var(--a-accent); text-underline-offset: .2em; }
+  small { font-size: .86em; }
+  mark { background: var(--a-decide-bg); color: inherit; padding: 0 .15em; border-radius: 3px; }
+
+  ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+  li { margin: .3em 0; }
+  li > ul, li > ol { margin: .3em 0 0; }
+
+  blockquote {
+    margin: 1.2em 0; padding: .1em 0 .1em 1rem;
+    border-left: 3px solid var(--a-line); color: var(--a-muted);
+  }
+
+  hr { border: none; border-top: 1px solid var(--a-line); margin: 2.2rem 0; }
+
+  code, kbd, samp { font-family: var(--a-mono); font-size: .88em; }
+  code {
+    background: var(--a-surface); border: 1px solid var(--a-line);
+    padding: .05em .35em; border-radius: 5px;
+  }
+  kbd {
+    border: 1px solid var(--a-line); border-bottom-width: 2px;
+    padding: 0 .35em; border-radius: 4px;
+  }
+  pre {
+    background: var(--a-surface); border: 1px solid var(--a-line); border-radius: 8px;
+    padding: .9rem 1rem; overflow-x: auto; line-height: 1.55; margin: 0 0 1.2em;
+  }
+  pre code { background: none; border: none; padding: 0; font-size: .86em; }
+
+  table { width: 100%; border-collapse: collapse; margin: 0 0 1.2em; font-size: .94em; }
+  th, td {
+    padding: .55em .7em; text-align: left; vertical-align: top;
+    border-bottom: 1px solid var(--a-line);
+  }
+  th { font-weight: 600; color: var(--a-muted); background: var(--a-surface); }
+  /* On a very narrow screen let wide tables scroll sideways instead of squashing columns. */
+  @media (max-width: 36rem) {
+    table { display: block; overflow-x: auto; }
+    th, td { min-width: 6em; }
+  }
+
+  img, svg, video, canvas { max-width: 100%; height: auto; }
+  figure { margin: 1.5rem 0; }
+  figcaption { color: var(--a-muted); font-size: .88em; margin-top: .4rem; }
+
+  details { margin: 0 0 1em; }
+  summary { cursor: pointer; font-weight: 600; }
+
+  /* ---- components (all optional) ---- */
+  .lead { font-size: 1.12em; color: var(--a-muted); margin-bottom: 1.6rem; }
+  .muted { color: var(--a-muted); }
+
+  /* tone: set on .callout / .badge / .card */
+  .note   { --tone-fg: var(--a-fg);        --tone-bg: var(--a-surface);   --tone-line: var(--a-line); }
+  .decide { --tone-fg: var(--a-decide-fg); --tone-bg: var(--a-decide-bg); --tone-line: var(--a-decide-line); }
+  .risk   { --tone-fg: var(--a-risk-fg);   --tone-bg: var(--a-risk-bg);   --tone-line: var(--a-risk-line); }
+  .agree  { --tone-fg: var(--a-agree-fg);  --tone-bg: var(--a-agree-bg);  --tone-line: var(--a-agree-line); }
+  .change { --tone-fg: var(--a-change-fg); --tone-bg: var(--a-change-bg); --tone-line: var(--a-change-line); }
+
+  .callout {
+    margin: 0 0 1.2em; padding: .8rem 1rem;
+    background: var(--tone-bg, var(--a-surface));
+    border: 1px solid var(--tone-line, var(--a-line));
+    border-left-width: 4px; border-radius: 8px;
+  }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout > strong:first-child, .callout > b:first-child { color: var(--tone-fg, var(--a-fg)); }
+
+  .badge {
+    display: inline-block; vertical-align: .08em;
+    font-size: .78em; font-weight: 600; line-height: 1.6;
+    padding: 0 .6em; border-radius: 999px; white-space: nowrap;
+    color: var(--tone-fg, var(--a-muted));
+    background: var(--tone-bg, var(--a-surface));
+    border: 1px solid var(--tone-line, var(--a-line));
+  }
+
+  .card {
+    padding: .9rem 1.1rem; border-radius: 10px;
+    border: 1px solid var(--tone-line, var(--a-line)); background: var(--a-bg);
+  }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  .card.recommended { border-color: var(--a-accent); box-shadow: 0 0 0 1px var(--a-accent); }
+
+  .grid {
+    display: grid; gap: 1rem; margin: 0 0 1.2em;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+
+  /* Marks a block that changed in the latest round. */
+  /* Table rows cannot hold a positioned pseudo-element (it becomes an extra cell). */
+  tr.changed > :first-child { box-shadow: inset 3px 0 0 var(--a-change-line); }
+  .changed:not(tr) { position: relative; }
+  .changed:not(tr)::before {
+    content: ""; position: absolute; left: -.7rem; top: .15em; bottom: .15em;
+    width: 3px; border-radius: 2px; background: var(--a-change-line);
+  }
+}

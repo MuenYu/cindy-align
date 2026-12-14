@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.174",
+  "id": "align",
+  "name": "Align",
+  "author": "mashiro",
+  "version": "0.4.2",
+  "description": "Align ideas with the AI: it writes a page, you annotate elements or text on it, and your notes go back to the task.",
+  "whenToUse": "Aligning with the person on an idea before or while building it: a plan, proposal, spec, architecture, design direction, UI mockup, options to choose from, or any explanation they want to review closely and mark up element by element.",
+  "entry": "main.js",
+  "launch": "resident",
+  "command": "align",
+  "sessionContext": true,
+  "preview": {
+    "hosts": ["127.0.0.1"]
+  },
+  "agent": {
+    "tasks": true,
+    "targets": true
+  },
+  "showTaskPreferences": false,
+  "skill": {
+    "items": [
+      {
+        "name": "align",
+        "description": "Align with the person by generating a page they can annotate. Use when the person asks to align, review, or discuss an idea, plan, proposal, spec, architecture, design direction, UI mockup, or set of options visually, or types `/align <topic>`. You write one HTML page in whatever form best exposes the idea; they select elements or text on it and comment; comments come back to this task; you revise and reply until aligned.",
+        "dir": "skills/align"
+      }
+    ]
+  },
+  "tools": [
+    {
+      "name": "align_open",
+      "exposure": "startup",
+      "description": "Open an alignment page you wrote (an HTML file, or a folder with index.html) in this task's sidebar so the person can select elements or text and annotate them. Their annotations arrive in this task as a user message. The page reloads by itself whenever the file changes, so after edits you do not need to call this again unless the tab was closed. Returns the artifact id, url and the number of open annotations.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute local path of the HTML file or of a folder containing index.html. Relative assets resolve from its folder."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short title shown in annotation messages. Defaults to the page <title>."
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "align_annotations",
+      "exposure": "startup",
+      "description": "Read or answer the person's annotations on an alignment page. read: open threads (all: true includes resolved). reply: answer threads after you changed the page or need to ask back; each reply shows under its annotation on the page. Set resolve: true when the point is settled; leave it open when you asked a question.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["read", "reply"],
+            "description": "read or reply."
+          },
+          "artifact": {
+            "type": "string",
+            "description": "The artifact id from align_open or from the annotation message, or the page's absolute path."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "read: include resolved threads."
+          },
+          "replies": {
+            "type": "array",
+            "description": "reply: one item per thread.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string", "description": "Annotation id such as n3." },
+                "text": { "type": "string", "description": "One or two lines: what you changed, or your question." },
+                "resolve": { "type": "boolean", "description": "true when settled." }
+              },
+              "required": ["id"]
+            }
+          }
+        },
+        "required": ["action", "artifact"]
+      }
+    }
+  ],
+  "node": {
+    "entry": "node/server.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "resident"
+  }
+}
