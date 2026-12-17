@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="align-waiting">
+<title>Align</title>
+<link rel="stylesheet" href="__align/base.css">
+<p class="muted">The AI is writing this page. It appears here when it is ready.</p>
+<script>
+  // Checked on every connection too: the page may have been written while this tab was not connected.
+  const check = async () => {
+    const html = await (await fetch(location.href)).text();
+    if (!html.includes('name="align-waiting"')) location.reload();
+  };
+  const events = new EventSource('__align/events');
+  events.onopen = check;
+  events.addEventListener('reload', check);
+</script>

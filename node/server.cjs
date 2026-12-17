@@ -20,6 +20,9 @@ const NOTES_DIR = path.join(STATE_DIR, 'annotations');
 const PREFERRED_PORT = 47860;
 const OVERLAY_FILE = path.join(__dirname, 'overlay.js');
 const BASE_CSS_FILE = path.join(__dirname, 'base.css');
+const WAITING_FILE = path.join(__dirname, 'waiting.html'); // shown until the AI has written the page
+const GUIDE_FILE = path.join(__dirname, 'guide.md'); // how to write a page, returned by align_open
+const PAGES_DIR = path.join(STATE_DIR, 'artifacts');
 
 const log = (...args) => process.stderr.write(`[align] ${args.join(' ')}\n`);
 
@@ -96,23 +99,39 @@ function nextId(notes, prefix) {
 
 // ---------- artifacts ----------
 
-async function resolveTarget(input) {
-  if (typeof input !== 'string' || !path.isAbsolute(input)) {
-    throw new Error('path must be an absolute local path.');
+// A new page is opened before it is written, so the file may not exist yet. Its folder is created,
+// for the watcher, but not the file: some agents refuse to write over a file they have not read.
+async function resolveTarget(input, session) {
+  if (typeof input !== 'string' || !input) throw new Error('path is required.');
+  const wanted = path.isAbsolute(input) ? input : folderFor(input, session);
+  const real = await fsp.realpath(wanted).catch(() => wanted);
+  const isFile = await fsp.stat(real).then(stat => stat.isFile(), () => /\.html?$/i.test(real));
+  if (isFile && !/\.html?$/i.test(real)) throw new Error('path must be an .html file or a folder.');
+  const folder = isFile ? path.dirname(real) : real;
+  await fsp.mkdir(folder, { recursive: true });
+  return { root: await fsp.realpath(folder), file: isFile ? path.basename(real) : 'index.html' };
+}
+
+// A short name means a page of this task. If another task already used the name, add a number
+// instead of taking over or overwriting that task's page.
+function folderFor(name, session) {
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(name)) {
+    throw new Error('path must be a short name such as auth-flow, or an absolute path.');
   }
-  const real = await fsp.realpath(input).catch(() => {
-    throw new Error(`${input} does not exist. Write the page first, then open it.`);
-  });
-  const stat = await fsp.stat(real);
-  if (stat.isDirectory()) {
-    const index = await fsp.realpath(path.join(real, 'index.html')).catch(() => null);
-    if (!index || path.dirname(index) !== real || !(await fsp.stat(index)).isFile()) {
-      throw new Error(`${real} has no index.html.`);
-    }
-    return { root: real, file: 'index.html' };
+  for (let n = 1; ; n++) {
+    const folder = path.join(PAGES_DIR, n === 1 ? name : `${name}-${n}`);
+    if (!fs.existsSync(folder) || findArtifact(folder)?.session === session) return folder;
   }
-  if (!/\.html?$/i.test(real)) throw new Error('path must be an .html file or a folder with index.html.');
-  return { root: path.dirname(real), file: path.basename(real) };
+}
+
+// null while the page has not been written.
+function readPage({ root, file }) {
+  try {
+    return fs.readFileSync(path.join(root, file), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 function findArtifact(ref) {
@@ -136,26 +155,30 @@ const openCount = notes => shownItems(notes).filter(i => i.status === 'open').le
 async function openArtifact({ path: input, title, session }) {
   if (typeof session !== 'string' || !session) throw new Error('No task session.');
   if (stateError) throw new Error(stateError);
-  const target = await resolveTarget(input);
-  const html = await fsp.readFile(path.join(target.root, target.file), 'utf8');
+  const target = await resolveTarget(input, session);
+  const html = readPage(target);
+  const guide = () => fs.readFileSync(GUIDE_FILE, 'utf8');
   // Without any data-aid, notes would only have positions to go by and come loose on the next edit.
-  if (!html.includes('data-aid')) {
-    throw new Error('Not opened: the page has no data-aid. Add one to every block worth commenting on, then open it again.');
+  if (html !== null && !html.includes('data-aid')) {
+    throw new Error(`Not opened: the page has no data-aid. Add them as described below, then open it again.\n\n${guide()}`);
   }
-  const pageName = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim() || path.basename(target.root);
+  // The guide is sent once per task: for a page still to be written, or one this task takes over.
+  const needsGuide = html === null || findArtifact(path.join(target.root, target.file))?.session !== session;
   await ensureServer();
   const artifact = updateState(next => {
     const id = findArtifact(path.join(target.root, target.file))?.id ?? crypto.randomBytes(12).toString('hex');
     const entry = next.artifacts[id] ??= { id, ...target };
     entry.session = session;
-    entry.title = (typeof title === 'string' && title.trim().slice(0, 120)) || entry.title || pageName;
+    if (typeof title === 'string' && title.trim()) entry.title = title.trim().slice(0, 120);
     return entry;
   });
   broadcast(artifact.id, 'reload');
   return {
     id: artifact.id,
+    file: path.join(artifact.root, artifact.file),
     url: artifactUrl(artifact, session),
-    openAnnotations: openCount(loadNotes(artifact.id)),
+    ...(html === null ? {} : { openAnnotations: openCount(loadNotes(artifact.id)) }),
+    ...(needsGuide ? { guide: guide() } : {}),
   };
 }
 
@@ -200,8 +223,10 @@ function describeAnchor({ aid, sub, path: cssPath, tag, text, quote }) {
 }
 
 function buildMessage(artifact, entries) {
+  const html = readPage(artifact) ?? '';
+  const title = artifact.title || html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim() || path.basename(artifact.root);
   const lines = [
-    `[Align] ${entries.length} new annotation${entries.length === 1 ? '' : 's'} on "${artifact.title}"`,
+    `[Align] ${entries.length} new annotation${entries.length === 1 ? '' : 's'} on "${title}"`,
     `artifact: ${artifact.id}`,
     `file: ${path.join(artifact.root, artifact.file)}`,
     '',
@@ -211,7 +236,7 @@ function buildMessage(artifact, entries) {
     const { anchors } = item;
     const where = anchors.length === 0 ? '(whole page)'
       : anchors.length === 1 ? describeAnchor(anchors[0])
-      : `${anchors.length} elements selected together:`;
+      : `${anchors.length} elements, as a group:`;
     lines.push(`${index + 1}. [${item.id}${isFollowUp ? ' follow-up' : ''}] ${where}`);
     if (anchors.length > 1) for (const anchor of anchors) lines.push(`   - ${describeAnchor(anchor)}`);
     if (anchors[0]?.quote) lines.push(`   Selected text: "${anchors[0].quote}"`);
@@ -222,6 +247,8 @@ function buildMessage(artifact, entries) {
     lines.push(`   Note: ${message.text.replace(/\n/g, '\n   ')}`);
   });
   lines.push('', 'Edit the file (it reloads by itself), then reply to each id with align_annotations. If something is unclear, ask there instead of guessing.');
+  // A new page is opened before it is written, so this is the first chance to notice.
+  if (!html.includes('data-aid')) lines.push('The page has no data-aid yet: add one to every block worth commenting on, or notes come loose when you edit.');
   return lines.join('\n');
 }
 
@@ -485,6 +512,7 @@ async function handle(req, res) {
   if (rel === '' || rel.endsWith('/')) rel += rel === '' ? artifact.file : 'index.html';
   const file = path.resolve(artifact.root, rel);
   const real = await fsp.realpath(file).catch(() => null);
+  if (!real && rel === artifact.file) return send(res, 200, await fsp.readFile(WAITING_FILE), MIME['.html']);
   if (!real || (real !== artifact.root && !real.startsWith(artifact.root + path.sep))) {
     return send(res, 404, 'not found', 'text/plain');
   }

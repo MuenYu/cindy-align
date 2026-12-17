@@ -7,7 +7,7 @@ Not published. Synced between machines by this dotfiles repo; install it on each
 ## How it works
 
 ```
-Agent ──align_open(path)──▶ main.js ──node.request──▶ node/server.cjs (127.0.0.1:47860)
+Agent ──align_open(name)──▶ main.js ──node.request──▶ node/server.cjs (127.0.0.1:47860)
                               │                          │ serves the page folder, injects node/overlay.js,
                               │ cindy.preview(url)       │ stores annotations, pushes SSE reload/state
                               ▼                          ▼
@@ -17,11 +17,14 @@ Agent ──align_open(path)──▶ main.js ──node.request──▶ node/s
    server ──notification align/send──▶ main.js ──cindy.targets.send──▶ same task (queued user message)
 ```
 
-- `ghost.json`: tools `align_open` / `align_annotations`, bundled skill `align`, `preview` limited to `127.0.0.1`, `agent.tasks` + `agent.targets` for delivering annotations, resident Node worker.
+- `ghost.json`: tools `align_open` / `align_annotations`, `preview` limited to `127.0.0.1`, `agent.tasks` + `agent.targets` for delivering annotations, resident Node worker.
 - `main.js`: sandboxed logic page. Routes tool calls to the worker, opens the sidebar tab, and delivers annotation batches to the task with an idempotent `requestKey`.
 - `node/server.cjs`: HTTP server and annotation store. State in `~/.align/` (`state.json`, `annotations/<id>.json`). The port is persisted so tabs left open survive a Cindy restart.
 - `node/overlay.js`: UI injected into the page inside a shadow root. `A` toggles element picking (click for one, drag a box for several), selecting text offers a quote annotation, `⌘↵` saves a draft, `⌘⇧↵` sends all drafts.
-- `skills/align/SKILL.md`: how the AI should write pages (`data-aid` anchors, surfacing decisions) and run the loop.
+- `node/guide.md`: how the AI should write a page. `align_open` is called before the page is written and returns it, so the AI always has it in time; there is no skill to skip. It is returned once per task: reopening a page in the same task does not repeat it.
+- `node/waiting.html`: shown in the sidebar until the page file exists.
+
+Start with `$align <topic>`, or just ask to align on something.
 
 ## Usage in the page
 
