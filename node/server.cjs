@@ -124,16 +124,6 @@ function findArtifact(ref) {
     path.join(a.root, a.file) === wanted || (a.file === 'index.html' && a.root === wanted)) ?? null;
 }
 
-async function pageTitle(artifact) {
-  try {
-    const html = await fsp.readFile(path.join(artifact.root, artifact.file), 'utf8');
-    const match = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-    return match?.[1].trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 // The task is part of the URL, so a tab left open in another task can tell it no longer owns the page.
 const artifactUrl = (a, session) =>
   `http://127.0.0.1:${state.port}/a/${a.id}/${a.file === 'index.html' ? '' : encodeURIComponent(a.file)}?task=${encodeURIComponent(session)}`;
@@ -147,7 +137,12 @@ async function openArtifact({ path: input, title, session }) {
   if (typeof session !== 'string' || !session) throw new Error('No task session.');
   if (stateError) throw new Error(stateError);
   const target = await resolveTarget(input);
-  const pageName = (await pageTitle(target)) ?? path.basename(target.root);
+  const html = await fsp.readFile(path.join(target.root, target.file), 'utf8');
+  // Without any data-aid, notes would only have positions to go by and come loose on the next edit.
+  if (!html.includes('data-aid')) {
+    throw new Error('Not opened: the page has no data-aid. Add one to every block worth commenting on, then open it again.');
+  }
+  const pageName = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim() || path.basename(target.root);
   await ensureServer();
   const artifact = updateState(next => {
     const id = findArtifact(path.join(target.root, target.file))?.id ?? crypto.randomBytes(12).toString('hex');
@@ -160,8 +155,6 @@ async function openArtifact({ path: input, title, session }) {
   return {
     id: artifact.id,
     url: artifactUrl(artifact, session),
-    path: path.join(artifact.root, artifact.file),
-    title: artifact.title,
     openAnnotations: openCount(loadNotes(artifact.id)),
   };
 }
@@ -173,8 +166,9 @@ function publicItems(id, { all = false } = {}) {
     .filter(item => all || item.status === 'open')
     .map(({ id: itemId, anchors, status, messages }) => ({
       id: itemId,
-      status,
-      anchors,
+      ...(all ? { status } : {}),
+      on: anchors.length ? anchors.map(describeAnchor) : '(whole page)',
+      ...(anchors[0]?.quote ? { quote: anchors[0].quote } : {}),
       messages: messages.filter(visible).map(m => ({ by: m.by, text: m.text })),
     }));
 }
@@ -196,12 +190,13 @@ function replyAnnotations(artifact, replies) {
   });
 }
 
-function describeAnchor(anchor) {
-  const parts = [];
-  parts.push(anchor.aid ? `data-aid="${anchor.aid}"` : `\`${anchor.path ?? anchor.tag ?? '?'}\``);
-  if (anchor.aid && anchor.sub) parts.push(`> \`${anchor.sub}\``);
-  if (anchor.text) parts.push(`"${anchor.text}"`);
-  return parts.join(' ');
+// Where a note points, for the AI. Anything but a block with its own data-aid is located by
+// position, which is easy to miscount, so its text is added as a check. Selected text is listed
+// separately and does that job better.
+function describeAnchor({ aid, sub, path: cssPath, tag, text, quote }) {
+  const where = !aid ? `\`${cssPath ?? tag ?? '?'}\`` : `data-aid="${aid}"${sub ? ` > \`${sub}\`` : ''}`;
+  const exact = aid && !sub;
+  return text && !exact && !quote ? `${where} "${text}"` : where;
 }
 
 function buildMessage(artifact, entries) {
@@ -226,7 +221,7 @@ function buildMessage(artifact, entries) {
     }
     lines.push(`   Note: ${message.text.replace(/\n/g, '\n   ')}`);
   });
-  lines.push('', 'Edit the page file to address these (the page reloads by itself), then reply to each with align_annotations reply. If something is unclear, ask in the reply instead of guessing.');
+  lines.push('', 'Edit the file (it reloads by itself), then reply to each id with align_annotations. If something is unclear, ask there instead of guessing.');
   return lines.join('\n');
 }
 
@@ -573,7 +568,6 @@ const methods = {
     return {
       id: artifact.id,
       path: path.join(artifact.root, artifact.file),
-      title: artifact.title,
       annotations: publicItems(artifact.id, { all: all === true }),
     };
   },
