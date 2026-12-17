@@ -98,10 +98,18 @@
 
   // The elements a box covers. A block that is entirely inside the box counts as one element.
   // A block the box only partly covers is looked into, down to the pieces of content it touches;
-  // if it touches only the block's empty space, the block is not selected.
+  // if it touches only the block's empty space, the block is not selected. Content the box only
+  // grazes is left out too: blocks such as table rows have no gap, so a box around one of them
+  // nearly always reaches a few pixels into its neighbours.
+  const GRAZE = 12; // px, about half a line of text
   function elementsIn(box) {
     const found = [];
     const hasOwnText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+    // Less is enough for a small element or a small box.
+    const enough = (from, to, start, end) =>
+      Math.min(to, end) - Math.max(from, start) >= Math.min(GRAZE, (end - start) / 2, (to - from) / 2);
+    const covers = (area, rect) =>
+      enough(area.left, area.right, rect.left, rect.right) && enough(area.top, area.bottom, rect.top, rect.bottom);
     const visit = (el, area) => {
       if (el === host || el.matches('script, style, template, defs')) return;
       const rect = el.getBoundingClientRect();
@@ -110,7 +118,8 @@
         if (rect.left > area.right || rect.right < area.left || rect.top > area.bottom || rect.bottom < area.top) return;
         if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return;
         const inside = rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom;
-        if (inside || el.matches(ATOMIC) || hasOwnText(el)) { found.push(el); return; }
+        if (inside) { found.push(el); return; }
+        if (el.matches(ATOMIC) || hasOwnText(el)) { if (covers(area, rect)) found.push(el); return; }
         // Content scrolled out of view inside a scroll area cannot be selected.
         if (getComputedStyle(el).overflow !== 'visible') {
           area = {

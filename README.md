@@ -29,7 +29,7 @@ Start with `$align <topic>`, or just ask to align on something.
 ## Usage in the page
 
 - **✎ Annotate** (or `A`): hover highlights an element; click it to write a note. `Esc` cancels.
-- **Drag a box** in the same mode to put one note on several elements (up to 50). A block fully inside the box is selected as a whole; from a block only partly covered, just the content the box touches is selected. Scrolling while dragging extends the box; `Esc` discards it.
+- **Drag a box** in the same mode to put one note on several elements (up to 50). A block fully inside the box is selected as a whole; from a block only partly covered, just the content the box touches is selected, ignoring anything it only grazes. Scrolling while dragging extends the box; `Esc` discards it.
 - **Select text**: an "Annotate selection" button appears; the note keeps the quote.
 - **💬**: list of threads, replies, resolve/reopen, page-level notes.
 - **Send to AI**: sends all drafts as one message. Notes stay drafts until you send.
