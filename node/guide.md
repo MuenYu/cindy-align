@@ -11,7 +11,7 @@ The page makes your understanding inspectable, so the person can point at exactl
 
 ## Page
 
-- Put `data-aid` on every block worth commenting on (sections, cards, list items, table rows, diagram nodes, options): short, semantic, e.g. `option-b`. Keep ids unchanged across revisions so notes stay attached; never reuse one for different content.
+- The person can only point at text and at elements with a `data-aid`. Put one on every block worth commenting on (title, sections, cards, list items, table rows, diagram nodes, options): short, semantic, e.g. `option-b`. Keep ids unchanged across revisions so notes stay attached; never reuse one for different content.
 - Give each assumption, open question, alternative with its trade-offs, and doubt its own block.
 - Show visual or structural topics: mockups, diagrams (inline SVG or HTML/CSS), tables, timelines, before/after.
 - Must read well at 400–700 px wide. Keep `position: fixed` content out of the bottom-right corner (toolbar).

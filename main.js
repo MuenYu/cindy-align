@@ -43,7 +43,7 @@ async function handleTool(msg) {
     if (!ctx.workdir_is_local) {
       return fail('LOCAL_TASK_REQUIRED', 'Align serves files from this computer; this task runs on a remote workspace.');
     }
-    const opened = await nodeRequest('open', { path: args.path, title: args.title, session: ctx.session_id });
+    const opened = await nodeRequest('open', { path: args.path, session: ctx.session_id });
     if (!opened.ok) return fail('OPEN_FAILED', opened.message ?? 'Could not open the page.');
     const page = opened.result;
     const shown = await cindy.preview({ url: page.url, sessionId: ctx.session_id, reuseExisting: true });

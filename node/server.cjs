@@ -152,7 +152,7 @@ const visible = m => m.by === 'ai' || m.state !== 'draft';
 const shownItems = notes => notes.items.filter(item => item.messages.some(visible));
 const openCount = notes => shownItems(notes).filter(i => i.status === 'open').length;
 
-async function openArtifact({ path: input, title, session }) {
+async function openArtifact({ path: input, session }) {
   if (typeof session !== 'string' || !session) throw new Error('No task session.');
   if (stateError) throw new Error(stateError);
   const target = await resolveTarget(input, session);
@@ -169,7 +169,6 @@ async function openArtifact({ path: input, title, session }) {
     const id = findArtifact(path.join(target.root, target.file))?.id ?? crypto.randomBytes(12).toString('hex');
     const entry = next.artifacts[id] ??= { id, ...target };
     entry.session = session;
-    if (typeof title === 'string' && title.trim()) entry.title = title.trim().slice(0, 120);
     return entry;
   });
   broadcast(artifact.id, 'reload');
@@ -213,18 +212,11 @@ function replyAnnotations(artifact, replies) {
   });
 }
 
-// Where a note points, for the AI. Anything but a block with its own data-aid is located by
-// position, which is easy to miscount, so its text is added as a check. Selected text is listed
-// separately and does that job better.
-function describeAnchor({ aid, sub, path: cssPath, tag, text, quote }) {
-  const where = !aid ? `\`${cssPath ?? tag ?? '?'}\`` : `data-aid="${aid}"${sub ? ` > \`${sub}\`` : ''}`;
-  const exact = aid && !sub;
-  return text && !exact && !quote ? `${where} "${text}"` : where;
-}
+const describeAnchor = ({ aid }) => (aid ? `data-aid="${aid}"` : '(text outside any block)');
 
 function buildMessage(artifact, entries) {
   const html = readPage(artifact) ?? '';
-  const title = artifact.title || html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim() || path.basename(artifact.root);
+  const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim() || path.basename(artifact.root);
   const lines = [
     `[Align] ${entries.length} new annotation${entries.length === 1 ? '' : 's'} on "${title}"`,
     `artifact: ${artifact.id}`,
@@ -236,7 +228,7 @@ function buildMessage(artifact, entries) {
     const { anchors } = item;
     const where = anchors.length === 0 ? '(whole page)'
       : anchors.length === 1 ? describeAnchor(anchors[0])
-      : `${anchors.length} elements, as a group:`;
+      : `${anchors.length} blocks, as a group:`;
     lines.push(`${index + 1}. [${item.id}${isFollowUp ? ' follow-up' : ''}] ${where}`);
     if (anchors.length > 1) for (const anchor of anchors) lines.push(`   - ${describeAnchor(anchor)}`);
     if (anchors[0]?.quote) lines.push(`   Selected text: "${anchors[0].quote}"`);
@@ -401,7 +393,7 @@ function injectOverlay(html, artifact) {
 
 const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const MAX_NOTE = 8000;
-const MAX_ANCHORS = 50; // same limit as the overlay
+const MAX_ANCHORS = 50;
 
 function newDraft(notes, value) {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -413,7 +405,7 @@ function newDraft(notes, value) {
 function cleanAnchor(anchor) {
   if (!anchor || typeof anchor !== 'object') return null;
   const out = {};
-  for (const [key, max] of [['aid', 120], ['sub', 300], ['path', 600], ['tag', 40], ['text', 160], ['quote', 1000]]) {
+  for (const [key, max] of [['aid', 120], ['quote', 1000]]) {
     const value = cleanText(anchor[key], max);
     if (value) out[key] = value;
   }
@@ -452,9 +444,8 @@ async function handleApi(req, res, id, rest) {
 // The person's edits to their notes.
 function editNotes(notes, method, rest, body) {
   if (rest === 'annotations' && method === 'POST') {
-    // A tab still running the overlay from before 0.5.0 sends a single `anchor`.
-    const given = Array.isArray(body.anchors) ? body.anchors : [body.anchor];
-    if (given.length > MAX_ANCHORS) fail(400, `Too many elements (over ${MAX_ANCHORS}).`);
+    const given = Array.isArray(body.anchors) ? body.anchors : [];
+    if (given.length > MAX_ANCHORS) fail(400, `Too many blocks (over ${MAX_ANCHORS}). Select a larger block around them.`);
     const item = {
       id: nextId(notes, 'n'), anchors: given.map(cleanAnchor).filter(Boolean), status: 'open',
       messages: [newDraft(notes, body.text)],

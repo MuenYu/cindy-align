@@ -1,5 +1,6 @@
-// Align overlay: injected into every served page. Lets the person pick an element or drag a
-// box around several (annotate mode), or select text, write a note, and send all drafts to the AI's task.
+// Align overlay: injected into every served page. Lets the person pick a block (an element with a
+// data-aid), drag a box around several, or select text, then write a note and send all drafts to
+// the AI's task.
 // Everything lives in a closed-off shadow root so the page's own CSS and scripts
 // do not affect it and it does not affect them.
 (() => {
@@ -38,100 +39,33 @@
 
   // ---------- anchors ----------
 
+  // A note points at blocks, at selected text (with the block it is in, if any), or at the whole
+  // page. An anchor is { aid } or { aid?, quote }.
+
   const collapse = s => (s ?? '').replace(/\s+/g, ' ').trim();
-
-  function step(el) {
-    const tag = el.tagName.toLowerCase();
-    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) return `${tag}#${el.id}`;
-    let index = 1;
-    for (let sib = el.previousElementSibling; sib; sib = sib.previousElementSibling) {
-      if (sib.tagName === el.tagName) index++;
-    }
-    return `${tag}:nth-of-type(${index})`;
-  }
-
-  function pathFrom(el, root) {
-    const parts = [];
-    for (let node = el; node && node !== root && node.nodeType === 1; node = node.parentElement) {
-      parts.unshift(step(node));
-      if (node.id && /^[A-Za-z][\w-]*$/.test(node.id) && root === document.documentElement) break;
-    }
-    return parts.join(' > ');
-  }
-
-  function anchorFor(el, quote) {
-    const aidEl = el.closest('[data-aid]');
-    const anchor = {
-      tag: el.tagName.toLowerCase(),
-      path: pathFrom(el, document.documentElement),
-      text: collapse(el.innerText ?? el.textContent).slice(0, 120),
-    };
-    if (aidEl) {
-      anchor.aid = aidEl.getAttribute('data-aid');
-      if (aidEl !== el) anchor.sub = pathFrom(el, aidEl);
-    }
-    if (quote) anchor.quote = quote;
-    return anchor;
-  }
-
-  function resolveAnchor(anchor) {
-    if (!anchor) return null;
-    try {
-      if (anchor.aid) {
-        const base = document.querySelector(`[data-aid="${CSS.escape(anchor.aid)}"]`);
-        if (!base) return null;
-        return anchor.sub ? base.querySelector(`:scope > ${anchor.sub}`) ?? base : base;
-      }
-      const first = anchor.path?.split(' > ')[0] ?? '';
-      return anchor.path ? document.querySelector(first.includes('#') ? anchor.path : `html > ${anchor.path}`) : null;
-    } catch {
-      return null;
-    }
-  }
-
+  const blockOf = el => el?.closest('[data-aid]') ?? null;
+  const anchorFor = block => ({ aid: block.dataset.aid });
+  const resolveAnchor = ({ aid }) => (aid ? document.querySelector(`[data-aid="${CSS.escape(aid)}"]`) : null);
   const resolveAll = anchors => [...new Set(anchors.map(resolveAnchor).filter(Boolean))];
 
-  // ---------- box selection ----------
-
-  const MAX_ANCHORS = 50; // same limit as the server
-  const ATOMIC = 'img, video, audio, canvas, iframe, embed, object, input, textarea, select, button, math';
-
-  // The elements a box covers. A block that is entirely inside the box counts as one element.
-  // A block the box only partly covers is looked into, down to the pieces of content it touches;
-  // if it touches only the block's empty space, the block is not selected. Content the box only
-  // grazes is left out too: blocks such as table rows have no gap, so a box around one of them
-  // nearly always reaches a few pixels into its neighbours.
-  const GRAZE = 12; // px, about half a line of text
-  function elementsIn(box) {
-    const found = [];
-    const hasOwnText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
-    // Less is enough for a small element or a small box.
-    const enough = (from, to, start, end) =>
-      Math.min(to, end) - Math.max(from, start) >= Math.min(GRAZE, (end - start) / 2, (to - from) / 2);
-    const covers = (area, rect) =>
-      enough(area.left, area.right, rect.left, rect.right) && enough(area.top, area.bottom, rect.top, rect.bottom);
-    const visit = (el, area) => {
-      if (el === host || el.matches('script, style, template, defs')) return;
+  // The blocks a box selects: the outermost ones entirely inside it, and the innermost ones it
+  // covers in part. Blocks such as table rows have no gap, so a box around one of them nearly
+  // always grazes its neighbours; less than 12 px (or half of a small block or box) does not count.
+  function blocksIn(box) {
+    const reaches = (from, to, start, end) =>
+      Math.min(to, end) - Math.max(from, start) >= Math.min(12, (end - start) / 2, (to - from) / 2);
+    const hits = [];
+    const inside = [];
+    for (const el of document.querySelectorAll('[data-aid]')) {
       const rect = el.getBoundingClientRect();
-      // No box of its own (e.g. display: contents), but its children may have one.
-      if (rect.width || rect.height) {
-        if (rect.left > area.right || rect.right < area.left || rect.top > area.bottom || rect.bottom < area.top) return;
-        if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return;
-        const inside = rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom;
-        if (inside) { found.push(el); return; }
-        if (el.matches(ATOMIC) || hasOwnText(el)) { if (covers(area, rect)) found.push(el); return; }
-        // Content scrolled out of view inside a scroll area cannot be selected.
-        if (getComputedStyle(el).overflow !== 'visible') {
-          area = {
-            left: Math.max(area.left, rect.left), right: Math.min(area.right, rect.right),
-            top: Math.max(area.top, rect.top), bottom: Math.min(area.bottom, rect.bottom),
-          };
-        }
-      }
-      for (const child of el.children) visit(child, area);
-    };
-    for (const child of document.body.children) visit(child, box);
-    return found;
+      if (!el.checkVisibility({ visibilityProperty: true })) continue;
+      if (!reaches(box.left, box.right, rect.left, rect.right) || !reaches(box.top, box.bottom, rect.top, rect.bottom)) continue;
+      hits.push(el);
+      if (rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom) inside.push(el);
+    }
+    const within = (el, others) => others.some(other => other !== el && other.contains(el));
+    const contains = (el, others) => others.some(other => other !== el && el.contains(other));
+    return hits.filter(el => !within(el, inside) && (inside.includes(el) || !contains(el, hits)));
   }
 
   // ---------- network ----------
@@ -294,9 +228,9 @@
 
   function describe(anchors) {
     if (!anchors.length) return 'Whole page';
-    const names = anchors.map(a => (a.aid ? `[${a.aid}]` : `<${a.tag}>`));
-    if (anchors.length > 1) return `${anchors.length} elements: ${[...new Set(names)].join(', ')}`;
-    return anchors[0].text ? `${names[0]} ${anchors[0].text}` : names[0];
+    const names = anchors.map(a => (a.aid ? `[${a.aid}]` : 'Selected text')).join(', ');
+    if (anchors.length > 1) return `${anchors.length} blocks: ${names}`;
+    return `${names} ${collapse(resolveAnchor(anchors[0])?.textContent).slice(0, 120)}`;
   }
 
   const STATE_LABEL = { draft: 'Not sent', pending: 'Sending…', sent: 'Sent', uncertain: 'Delivery unknown: check the task' };
@@ -309,7 +243,7 @@
     $('.bar').innerHTML = `
       ${task ? '' : '<span class="notice" title="Ask the AI to open the page again with align_open">Read-only tab</span>'}
       ${pendingReload ? '<button class="link notice" data-act="reload" title="The AI changed the page">Page updated · Reload</button>' : ''}
-      <button data-act="toggle-annotate" class="${annotating ? 'on' : ''}" title="Click an element, or drag a box around several (A); Esc to stop">${annotating ? 'Picking… Esc' : '✎ Annotate'}</button>
+      <button data-act="toggle-annotate" class="${annotating ? 'on' : ''}" title="Click a block, or drag a box around several (A); Esc to stop">${annotating ? 'Picking… Esc' : '✎ Annotate'}</button>
       <button data-act="toggle-panel" class="${panelOpen ? 'on' : ''}" title="Annotations">💬 ${openItems().length}</button>
       <button data-act="send" class="primary" ${drafts ? '' : 'disabled'} title="Send all unsent notes to the AI (⌘⇧↵)">Send to AI${drafts ? ` · ${drafts}` : ''}</button>`;
   }
@@ -333,9 +267,8 @@
         </div>
         <div class="list">
           ${shown.length ? shown.map(item => {
-            const total = item.anchors.length;
-            const missing = item.anchors.filter(a => !resolveAnchor(a)).length;
-            const lost = missing === 0 ? '' : total === 1 ? ' (not found)' : ` (${missing} of ${total} not found)`;
+            const missing = item.anchors.filter(a => a.aid && !resolveAnchor(a)).length;
+            const lost = missing ? ` (${missing} not found)` : '';
             const quote = item.anchors[0]?.quote;
             return `
             <div class="item ${item.status} ${focusedItem === item.id ? 'focus' : ''}" data-item="${item.id}">
@@ -359,7 +292,7 @@
                   <div class="row"><button data-act="save" data-box="${item.id}">Add reply</button></div>
                 </div>` : ''}
             </div>`;
-          }).join('') : '<div class="empty">No annotations yet. Click “✎ Annotate” and click an element or drag a box around several, or select some text.</div>'}
+          }).join('') : '<div class="empty">No annotations yet. Click “✎ Annotate” and click a block or drag a box around several, or select some text.</div>'}
         </div>
       </div>`;
     slot.querySelector('.list').scrollTop = keepScroll;
@@ -369,7 +302,7 @@
     const layer = $('.pins');
     layer.innerHTML = '';
     for (const item of openItems()) {
-      // One pin per note, on its first element that is in view.
+      // One pin per note, on its first block that is in view.
       const rect = resolveAll(item.anchors).map(el => el.getBoundingClientRect())
         .find(r => r.bottom >= 0 && r.top <= innerHeight && (r.width || r.height));
       if (!rect) continue;
@@ -420,9 +353,11 @@
 
   // ---------- composer ----------
 
-  // Open the popup for these elements, outlined and with the popup clear of them.
-  function compose(els, anchors = els.map(el => anchorFor(el))) {
-    showHighlight(els, els.length === 1 ? els[0].tagName.toLowerCase() : `${els.length} elements`);
+  const labelOf = els => (els.length === 1 ? els[0].dataset.aid : `${els.length} blocks`);
+
+  // Open the popup for these blocks, outlined and with the popup clear of them.
+  function compose(els, anchors = els.map(anchorFor)) {
+    showHighlight(els, labelOf(els));
     const rects = els.map(el => el.getBoundingClientRect());
     openComposer(anchors, {
       left: Math.min(...rects.map(r => r.left)),
@@ -467,7 +402,7 @@
     if (!anchors) return;
     const els = resolveAll(anchors);
     if (els.length) compose(els, anchors);
-    else openComposer(anchors, { left: 8, top: 8, bottom: 8 }); // the AI removed them
+    else openComposer(anchors, { left: 8, top: 8, bottom: 8 }); // removed by the AI, or text outside any block
   }
 
   // Save one box as a draft: the popup, the page note or a reply in a thread.
@@ -513,13 +448,11 @@
 
   document.addEventListener('mousemove', event => {
     if (!annotating || drag || composer || isOurs(event.target)) return;
-    const el = event.target;
-    if (el.nodeType !== 1 || el === document.documentElement) return;
-    const aid = el.closest('[data-aid]')?.getAttribute('data-aid');
-    showHighlight([el], aid ? `${el.tagName.toLowerCase()} · ${aid}` : el.tagName.toLowerCase());
+    const block = blockOf(event.target);
+    showHighlight(block ? [block] : [], block?.dataset.aid);
   }, true);
 
-  // Dragging in annotate mode selects every element the box covers. Touch keeps scrolling the page.
+  // Dragging in annotate mode selects every block the box covers. Touch keeps scrolling the page.
   let swallow = false; // the mouseup and click that end a drag must not reach the page
   addEventListener('pointerdown', event => {
     if (!annotating || composer || isOurs(event.target) || event.button !== 0 || event.pointerType === 'touch') return;
@@ -534,10 +467,9 @@
     if (!drag.box && Math.hypot(drag.px - x, drag.py - y) < 6) return; // still a click
     const box = { left: Math.min(x, drag.px), right: Math.max(x, drag.px), top: Math.min(y, drag.py), bottom: Math.max(y, drag.py) };
     drag.box = box;
-    drag.els = elementsIn(box);
+    drag.els = blocksIn(box);
     Object.assign(marquee.style, { display: 'block', left: `${box.left}px`, top: `${box.top}px`, width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px` });
-    const n = drag.els.length;
-    showHighlight(drag.els, n > MAX_ANCHORS ? `${n} elements · over the limit of ${MAX_ANCHORS}` : `${n} element${n === 1 ? '' : 's'}`);
+    showHighlight(drag.els, drag.els.length ? labelOf(drag.els) : '');
   }
 
   function clearBox() {
@@ -548,12 +480,11 @@
   function endDrag() {
     const { box, els, cancelled } = drag;
     drag = null;
-    if (!box) return; // a plain click: the click handler picks the element
+    if (!box) return; // a plain click: the click handler picks the block
     swallow = true;
     setTimeout(() => { swallow = false; });
     clearBox();
-    if (!cancelled && els.length > MAX_ANCHORS) toast(`${els.length} elements is too many (limit ${MAX_ANCHORS}). Draw a smaller box, or cover whole blocks.`);
-    else if (!cancelled && els.length) {
+    if (!cancelled && els.length) {
       setAnnotating(false);
       compose(els);
       return;
@@ -588,10 +519,10 @@
       event.preventDefault();
       event.stopPropagation();
       if (type !== 'click' || composer) return;
-      const el = event.target;
-      if (el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
+      const block = blockOf(event.target);
+      if (!block) return toast('The AI gave this part no id. Select its text instead.');
       setAnnotating(false);
-      compose([el]);
+      compose([block]);
     }, true);
   }
 
@@ -608,16 +539,12 @@
     }
     const range = selection.getRangeAt(0);
     const elementOf = node => (node && node.nodeType !== 1 ? node.parentElement : node);
-    let el = elementOf(range.commonAncestorContainer);
+    const el = elementOf(range.commonAncestorContainer);
     if (!el || isOurs(el)) return;
-    // A selection that spills into the next block (e.g. a triple-click) has a broad common
-    // ancestor such as <body>; pin it to the annotatable block where it starts instead.
-    if (!el.closest('[data-aid]')) {
-      const start = elementOf(range.startContainer)?.closest('[data-aid]');
-      if (start) el = start;
-    }
+    // A selection that spills into the next block (e.g. a triple-click) belongs to the one it starts in.
+    const aid = (blockOf(el) ?? blockOf(elementOf(range.startContainer)))?.dataset.aid;
     const rect = range.getBoundingClientRect();
-    selectionAnchor = { anchor: anchorFor(el, quote.slice(0, 1000)), rect };
+    selectionAnchor = { anchor: { aid, quote: quote.slice(0, 1000) }, rect };
     Object.assign(selButton.style, {
       display: 'block',
       left: `${Math.min(rect.right, innerWidth - 120)}px`,
