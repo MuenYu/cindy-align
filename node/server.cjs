@@ -76,6 +76,8 @@ const notesCache = new Map();
 function loadNotes(id) {
   if (notesCache.has(id)) return notesCache.get(id);
   const notes = { seqs: {}, items: [], batches: {}, ...readJson(path.join(NOTES_DIR, `${id}.json`), {}) };
+  // Notes saved before 0.5.0 have one `anchor` (or null) instead of a list.
+  notes.items = notes.items.map(({ anchor, ...item }) => ({ ...item, anchors: item.anchors ?? (anchor ? [anchor] : []) }));
   notesCache.set(id, notes);
   return notes;
 }
@@ -173,10 +175,10 @@ async function openArtifact({ path: input, title, session }) {
 function publicItems(id, { all = false } = {}) {
   return shownItems(id)
     .filter(item => all || item.status === 'open')
-    .map(({ id: itemId, anchor, status, messages }) => ({
+    .map(({ id: itemId, anchors, status, messages }) => ({
       id: itemId,
       status,
-      anchor,
+      anchors,
       messages: messages.filter(visible).map(m => ({ by: m.by, text: m.text })),
     }));
 }
@@ -201,7 +203,6 @@ function replyAnnotations(artifact, replies) {
 }
 
 function describeAnchor(anchor) {
-  if (!anchor) return '(whole page)';
   const parts = [];
   parts.push(anchor.aid ? `data-aid="${anchor.aid}"` : `\`${anchor.path ?? anchor.tag ?? '?'}\``);
   if (anchor.aid && anchor.sub) parts.push(`> \`${anchor.sub}\``);
@@ -218,8 +219,13 @@ function buildMessage(artifact, entries) {
   ];
   entries.forEach(({ item, message }, index) => {
     const isFollowUp = item.messages.indexOf(message) > 0;
-    lines.push(`${index + 1}. [${item.id}${isFollowUp ? ' follow-up' : ''}] ${describeAnchor(item.anchor)}`);
-    if (item.anchor?.quote) lines.push(`   Selected text: "${item.anchor.quote}"`);
+    const { anchors } = item;
+    const where = anchors.length === 0 ? '(whole page)'
+      : anchors.length === 1 ? describeAnchor(anchors[0])
+      : `${anchors.length} elements selected together:`;
+    lines.push(`${index + 1}. [${item.id}${isFollowUp ? ' follow-up' : ''}] ${where}`);
+    if (anchors.length > 1) for (const anchor of anchors) lines.push(`   - ${describeAnchor(anchor)}`);
+    if (anchors[0]?.quote) lines.push(`   Selected text: "${anchors[0].quote}"`);
     if (isFollowUp) {
       const lastAi = [...item.messages.slice(0, item.messages.indexOf(message))].reverse().find(m => m.by === 'ai');
       if (lastAi) lines.push(`   You said: ${lastAi.text}`);
@@ -376,6 +382,7 @@ function injectOverlay(html, artifact) {
 
 const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const MAX_NOTE = 8000;
+const MAX_ANCHORS = 50; // same limit as the overlay
 const noteText = value => (typeof value === 'string' ? value.trim() : '');
 
 function cleanAnchor(anchor) {
@@ -428,8 +435,11 @@ async function mutate(res, artifact, rest, method, body) {
     const text = noteText(body.text);
     if (!text) return send(res, 400, { error: 'The note is empty.' });
     if (text.length > MAX_NOTE) return send(res, 400, { error: `The note is too long (over ${MAX_NOTE} characters).` });
+    // A tab still running the overlay from before 0.5.0 sends a single `anchor`.
+    const given = Array.isArray(body.anchors) ? body.anchors : [body.anchor];
+    if (given.length > MAX_ANCHORS) return send(res, 400, { error: `Too many elements (over ${MAX_ANCHORS}).` });
     const item = {
-      id: nextId(notes, 'n'), anchor: cleanAnchor(body.anchor), status: 'open',
+      id: nextId(notes, 'n'), anchors: given.map(cleanAnchor).filter(Boolean), status: 'open',
       messages: [{ id: nextId(notes, 'm'), by: 'human', text, state: 'draft' }],
     };
     notes.items.push(item);

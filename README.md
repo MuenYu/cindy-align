@@ -1,6 +1,6 @@
 # Align
 
-Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you select elements or text on it, write annotations, and send them back to the task. The AI edits the page (it reloads by itself) and replies under each annotation.
+Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you select elements (one or several at once) or text on it, write annotations, and send them back to the task. The AI edits the page (it reloads by itself) and replies under each annotation.
 
 Not published. Synced between machines by this dotfiles repo; install it on each machine from the deployed copy at `~/.config/cindy/plugins/align` by asking Cindy to run `ghost_forge_install` on that folder.
 
@@ -20,12 +20,13 @@ Agent ──align_open(path)──▶ main.js ──node.request──▶ node/s
 - `ghost.json`: tools `align_open` / `align_annotations`, bundled skill `align`, `preview` limited to `127.0.0.1`, `agent.tasks` + `agent.targets` for delivering annotations, resident Node worker.
 - `main.js`: sandboxed logic page. Routes tool calls to the worker, opens the sidebar tab, and delivers annotation batches to the task with an idempotent `requestKey`.
 - `node/server.cjs`: HTTP server and annotation store. State in `~/.align/` (`state.json`, `annotations/<id>.json`). The port is persisted so tabs left open survive a Cindy restart.
-- `node/overlay.js`: UI injected into the page inside a shadow root. `A` toggles element picking, selecting text offers a quote annotation, `⌘↵` saves a draft, `⌘⇧↵` sends all drafts.
+- `node/overlay.js`: UI injected into the page inside a shadow root. `A` toggles element picking (click for one, drag a box for several), selecting text offers a quote annotation, `⌘↵` saves a draft, `⌘⇧↵` sends all drafts.
 - `skills/align/SKILL.md`: how the AI should write pages (`data-aid` anchors, surfacing decisions) and run the loop.
 
 ## Usage in the page
 
 - **✎ Annotate** (or `A`): hover highlights an element; click it to write a note. `Esc` cancels.
+- **Drag a box** in the same mode to put one note on several elements (up to 50). A block fully inside the box is selected as a whole; from a block only partly covered, just the content the box touches is selected. Scrolling while dragging extends the box; `Esc` discards it.
 - **Select text**: an "Annotate selection" button appears; the note keeps the quote.
 - **💬**: list of threads, replies, resolve/reopen, page-level notes.
 - **Send to AI**: sends all drafts as one message. Notes stay drafts until you send.

@@ -1,5 +1,5 @@
-// Align overlay: injected into every served page. Lets the person pick an element
-// (annotate mode) or select text, write a note, and send all drafts to the AI's task.
+// Align overlay: injected into every served page. Lets the person pick an element or drag a
+// box around several (annotate mode), or select text, write a note, and send all drafts to the AI's task.
 // Everything lives in a closed-off shadow root so the page's own CSS and scripts
 // do not affect it and it does not affect them.
 (() => {
@@ -23,7 +23,8 @@
   let annotating = false;
   let panelOpen = store.get('panel', false);
   let pendingReload = false;
-  let composer = null; // { anchor } while the note popup is open
+  let composer = null; // { anchors } while the note popup is open
+  let drag = null; // a press in annotate mode: { x, y (page coordinates), px, py (pointer), box, els, cancelled }
   let focusedItem = null;
   let panelStale = false;
   // Unsaved text in the panel, by box: 'general' (page note) or a thread id (reply). Kept outside
@@ -86,6 +87,42 @@
     } catch {
       return null;
     }
+  }
+
+  const resolveAll = item => [...new Set(item.anchors.map(resolveAnchor).filter(Boolean))];
+
+  // ---------- box selection ----------
+
+  const MAX_ANCHORS = 50; // same limit as the server
+  const ATOMIC = 'img, video, audio, canvas, iframe, embed, object, input, textarea, select, button, math';
+
+  // The elements a box covers. A block that is entirely inside the box counts as one element.
+  // A block the box only partly covers is looked into, down to the pieces of content it touches;
+  // if it touches only the block's empty space, the block is not selected.
+  function elementsIn(box) {
+    const found = [];
+    const hasOwnText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+    const visit = (el, area) => {
+      if (el === host || el.matches('script, style, template, defs')) return;
+      const rect = el.getBoundingClientRect();
+      // No box of its own (e.g. display: contents), but its children may have one.
+      if (rect.width || rect.height) {
+        if (rect.left > area.right || rect.right < area.left || rect.top > area.bottom || rect.bottom < area.top) return;
+        if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return;
+        const inside = rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom;
+        if (inside || el.matches(ATOMIC) || hasOwnText(el)) { found.push(el); return; }
+        // Content scrolled out of view inside a scroll area cannot be selected.
+        if (getComputedStyle(el).overflow !== 'visible') {
+          area = {
+            left: Math.max(area.left, rect.left), right: Math.min(area.right, rect.right),
+            top: Math.max(area.top, rect.top), bottom: Math.min(area.bottom, rect.bottom),
+          };
+        }
+      }
+      for (const child of el.children) visit(child, area);
+    };
+    for (const child of document.body.children) visit(child, box);
+    return found;
   }
 
   // ---------- network ----------
@@ -174,7 +211,8 @@
   .bar { position: fixed; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; max-width: calc(100vw - 32px);
          background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); pointer-events: auto; }
   .bar .notice { color: var(--draft); padding: 0 4px; }
-  .hl { position: fixed; pointer-events: none; border: 2px solid var(--accent); background: var(--soft); border-radius: 4px; display: none; }
+  .hl { position: fixed; pointer-events: none; border: 2px solid var(--accent); background: var(--soft); border-radius: 4px; }
+  .marquee { position: fixed; pointer-events: none; border: 1px dashed var(--accent); background: var(--soft); display: none; }
   .hl .tag { position: absolute; left: -2px; top: -20px; background: var(--accent); color: var(--accent-fg); font-size: 11px;
              padding: 1px 6px; border-radius: 4px 4px 0 0; white-space: nowrap; }
   .pin { position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 11px 11px 11px 2px; background: var(--accent);
@@ -217,7 +255,8 @@
   .toast.show { opacity: 1; }
 </style>
 <div class="ui">
-  <div class="hl"><span class="tag"></span></div>
+  <div class="hls"></div>
+  <div class="marquee"></div>
   <div class="pins"></div>
   <button class="sel primary" data-act="select-note">Annotate selection</button>
   <div class="pop-slot"></div>
@@ -226,7 +265,7 @@
   <div class="toast"></div>
 </div>`;
   const $ = selector => root.querySelector(selector);
-  const hl = $('.hl');
+  const marquee = $('.marquee');
   const selButton = $('.sel');
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -244,15 +283,16 @@
   const openItems = () => items.filter(i => i.status === 'open');
   const numberOf = item => items.indexOf(item) + 1;
 
-  function describe(anchor) {
-    if (!anchor) return 'Whole page';
-    const name = anchor.aid ? `[${anchor.aid}]` : `<${anchor.tag}>`;
-    return anchor.text ? `${name} ${anchor.text}` : name;
+  function describe(anchors) {
+    if (!anchors.length) return 'Whole page';
+    const names = anchors.map(a => (a.aid ? `[${a.aid}]` : `<${a.tag}>`));
+    if (anchors.length > 1) return `${anchors.length} elements: ${[...new Set(names)].join(', ')}`;
+    return anchors[0].text ? `${names[0]} ${anchors[0].text}` : names[0];
   }
 
   const STATE_LABEL = { draft: 'Not sent', pending: 'Sending…', sent: 'Sent', uncertain: 'Delivery unknown: check the task' };
 
-  const isBusy = () => Object.keys(typed).length > 0 || (!!composer && !!root.querySelector('.pop textarea')?.value.trim());
+  const isBusy = () => !!drag || Object.keys(typed).length > 0 || (!!composer && !!root.querySelector('.pop textarea')?.value.trim());
 
   function renderBar() {
     const drafts = draftCount();
@@ -260,7 +300,7 @@
     $('.bar').innerHTML = `
       ${task ? '' : '<span class="notice" title="Ask the AI to open the page again with align_open">Read-only tab</span>'}
       ${pendingReload ? '<button class="link notice" data-act="reload" title="The AI changed the page">Page updated · Reload</button>' : ''}
-      <button data-act="toggle-annotate" class="${annotating ? 'on' : ''}" title="Pick an element to annotate (A); Esc to stop">${annotating ? 'Picking… Esc' : '✎ Annotate'}</button>
+      <button data-act="toggle-annotate" class="${annotating ? 'on' : ''}" title="Click an element, or drag a box around several (A); Esc to stop">${annotating ? 'Picking… Esc' : '✎ Annotate'}</button>
       <button data-act="toggle-panel" class="${panelOpen ? 'on' : ''}" title="Annotations">💬 ${openItems().length}</button>
       <button data-act="send" class="primary" ${drafts ? '' : 'disabled'} title="Send all unsent notes to the AI (⌘⇧↵)">Send to AI${drafts ? ` · ${drafts}` : ''}</button>`;
   }
@@ -284,19 +324,22 @@
         </div>
         <div class="list">
           ${shown.length ? shown.map(item => {
-            const lost = item.anchor && !resolveAnchor(item.anchor);
+            const total = item.anchors.length;
+            const missing = item.anchors.filter(a => !resolveAnchor(a)).length;
+            const lost = missing === 0 ? '' : total === 1 ? ' (not found)' : ` (${missing} of ${total} not found)`;
+            const quote = item.anchors[0]?.quote;
             const canDelete = item.messages.every(m => m.by === 'human' && m.state === 'draft');
             return `
             <div class="item ${item.status} ${focusedItem === item.id ? 'focus' : ''}" data-item="${item.id}">
               <div class="head">
                 <span class="num">#${numberOf(item)}</span>
-                <span class="where ${lost ? 'lost' : ''}" data-act="locate" title="${lost ? 'The element is no longer on the page' : 'Show on the page'}">${esc(describe(item.anchor))}${lost ? ' (not found)' : ''}</span>
+                <span class="where ${lost ? 'lost' : ''}" data-act="locate" title="${lost ? 'No longer on the page' : 'Show on the page'}">${esc(describe(item.anchors))}${lost}</span>
                 ${item.status === 'open'
                   ? '<button class="link" data-act="resolve" title="Resolve">✓</button>'
                   : '<button class="link" data-act="reopen" title="Reopen">↺</button>'}
                 ${canDelete ? '<button class="link" data-act="delete" title="Delete">🗑</button>' : ''}
               </div>
-              ${item.anchor?.quote ? `<div class="quote">${esc(item.anchor.quote)}</div>` : ''}
+              ${quote ? `<div class="quote">${esc(quote)}</div>` : ''}
               ${item.messages.map(m => `
                 <div class="msg ${m.by}">
                   <span class="who">${m.by === 'ai' ? 'AI' : 'Me'}</span><span class="text">${esc(m.text)}</span>
@@ -309,7 +352,7 @@
                   <div class="row"><button data-act="submit" data-box="${item.id}">Add reply</button></div>
                 </div>` : ''}
             </div>`;
-          }).join('') : '<div class="empty">No annotations yet. Click “✎ Annotate” and pick an element, or select some text.</div>'}
+          }).join('') : '<div class="empty">No annotations yet. Click “✎ Annotate” and click an element or drag a box around several, or select some text.</div>'}
         </div>
       </div>`;
     slot.querySelector('.list').scrollTop = keepScroll;
@@ -319,10 +362,10 @@
     const layer = $('.pins');
     layer.innerHTML = '';
     for (const item of openItems()) {
-      const el = resolveAnchor(item.anchor);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > innerHeight || (rect.width === 0 && rect.height === 0)) continue;
+      // One pin per note, on its first element that is in view.
+      const rect = resolveAll(item).map(el => el.getBoundingClientRect())
+        .find(r => r.bottom >= 0 && r.top <= innerHeight && (r.width || r.height));
+      if (!rect) continue;
       const pin = document.createElement('div');
       const draft = item.messages.some(m => m.by === 'human' && m.state === 'draft');
       pin.className = `pin${draft ? ' draft' : ''}`;
@@ -342,21 +385,41 @@
     renderPins();
   }
 
-  function showHighlight(el, label) {
-    if (!el) { hl.style.display = 'none'; return; }
-    const rect = el.getBoundingClientRect();
-    Object.assign(hl.style, { display: 'block', left: `${rect.left - 2}px`, top: `${rect.top - 2}px`, width: `${rect.width + 4}px`, height: `${rect.height + 4}px` });
-    hl.querySelector('.tag').textContent = label;
+  let highlighted = { els: [], label: '' };
+  function showHighlight(els, label = '') {
+    highlighted = { els, label };
+    drawHighlight();
+  }
+
+  // Also runs on scroll and resize, so the outlines stay on their elements.
+  function drawHighlight() {
+    const layer = $('.hls');
+    layer.innerHTML = '';
+    for (const el of highlighted.els) {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      const hl = document.createElement('div');
+      hl.className = 'hl';
+      Object.assign(hl.style, { left: `${rect.left - 2}px`, top: `${rect.top - 2}px`, width: `${rect.width + 4}px`, height: `${rect.height + 4}px` });
+      if (highlighted.label && !layer.children.length) {
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = highlighted.label;
+        hl.appendChild(tag);
+      }
+      layer.appendChild(hl);
+    }
   }
 
   // ---------- composer ----------
 
-  function openComposer(anchor, rect) {
-    composer = { anchor };
+  function openComposer(anchors, rect) {
+    composer = { anchors };
+    const quote = anchors[0].quote;
     const pop = $('.pop-slot');
     pop.innerHTML = `
       <div class="pop">
-        <div class="target">${esc(anchor.quote ? `“${anchor.quote.slice(0, 60)}”` : describe(anchor))}</div>
+        <div class="target">${esc(quote ? `“${quote.slice(0, 60)}”` : describe(anchors))}</div>
         <textarea placeholder="Your thought, question or requested change…"></textarea>
         <div class="row"><span class="hint">⌘↵ save as draft</span><button data-act="cancel-note">Cancel</button><button class="primary" data-act="save-note">Save</button></div>
       </div>`;
@@ -371,7 +434,7 @@
   function closeComposer() {
     composer = null;
     $('.pop-slot').innerHTML = '';
-    showHighlight(null);
+    showHighlight([]);
     if (pendingReload && !isBusy()) reloadPage();
   }
 
@@ -379,7 +442,7 @@
     const text = root.querySelector('.pop textarea')?.value.trim();
     if (!text || !composer) return;
     try {
-      await call('POST', 'annotations', { anchor: composer.anchor, text });
+      await call('POST', 'annotations', { anchors: composer.anchors, text });
       closeComposer();
       await refresh();
       toast('Saved as a draft. Send when you are ready.');
@@ -399,21 +462,89 @@
   function setAnnotating(on) {
     annotating = on;
     if (on) closePanelIfNarrow();
-    if (!on) showHighlight(null);
+    if (!on) showHighlight([]);
     document.documentElement.style.cursor = on ? 'crosshair' : '';
     renderBar();
   }
 
   document.addEventListener('mousemove', event => {
-    if (!annotating || composer || isOurs(event.target)) return;
+    if (!annotating || drag || composer || isOurs(event.target)) return;
     const el = event.target;
     if (el.nodeType !== 1 || el === document.documentElement) return;
     const aid = el.closest('[data-aid]')?.getAttribute('data-aid');
-    showHighlight(el, aid ? `${el.tagName.toLowerCase()} · ${aid}` : el.tagName.toLowerCase());
+    showHighlight([el], aid ? `${el.tagName.toLowerCase()} · ${aid}` : el.tagName.toLowerCase());
+  }, true);
+
+  // Dragging in annotate mode selects every element the box covers. Touch keeps scrolling the page.
+  let swallow = false; // the mouseup and click that end a drag must not reach the page
+  addEventListener('pointerdown', event => {
+    if (!annotating || composer || isOurs(event.target) || event.button !== 0 || event.pointerType === 'touch') return;
+    drag = { x: event.clientX + scrollX, y: event.clientY + scrollY, px: event.clientX, py: event.clientY, box: null, els: [], cancelled: false };
+  }, true);
+
+  // The box starts at a fixed point of the page, so scrolling while dragging extends it.
+  function updateDrag() {
+    if (!drag || drag.cancelled) return;
+    const x = drag.x - scrollX;
+    const y = drag.y - scrollY;
+    if (!drag.box && Math.hypot(drag.px - x, drag.py - y) < 6) return; // still a click
+    const box = { left: Math.min(x, drag.px), right: Math.max(x, drag.px), top: Math.min(y, drag.py), bottom: Math.max(y, drag.py) };
+    drag.box = box;
+    drag.els = elementsIn(box);
+    Object.assign(marquee.style, { display: 'block', left: `${box.left}px`, top: `${box.top}px`, width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px` });
+    const n = drag.els.length;
+    showHighlight(drag.els, n > MAX_ANCHORS ? `${n} elements · over the limit of ${MAX_ANCHORS}` : `${n} element${n === 1 ? '' : 's'}`);
+  }
+
+  function clearBox() {
+    marquee.style.display = 'none';
+    showHighlight([]);
+  }
+
+  function endDrag() {
+    const { box, els, cancelled } = drag;
+    drag = null;
+    if (!box) return; // a plain click: the click handler picks the element
+    swallow = true;
+    setTimeout(() => { swallow = false; });
+    clearBox();
+    if (!cancelled && els.length > MAX_ANCHORS) toast(`${els.length} elements is too many (limit ${MAX_ANCHORS}). Draw a smaller box, or cover whole blocks.`);
+    else if (!cancelled && els.length) {
+      setAnnotating(false);
+      showHighlight(els, els.length === 1 ? els[0].tagName.toLowerCase() : `${els.length} elements`);
+      // Place the note clear of the selected elements, which can extend past the box.
+      const rects = els.map(el => el.getBoundingClientRect());
+      const top = Math.min(...rects.map(r => r.top));
+      const bottom = Math.max(...rects.map(r => r.bottom));
+      openComposer(els.map(el => anchorFor(el)), { left: box.left, top, bottom });
+      return;
+    }
+    if (pendingReload && !isBusy()) reloadPage();
+  }
+
+  addEventListener('pointermove', event => {
+    if (!drag || event.pointerType === 'touch') return;
+    if (!(event.buttons & 1)) { drag.cancelled = true; endDrag(); return; } // released where we could not see it
+    drag.px = event.clientX;
+    drag.py = event.clientY;
+    schedulePins();
+  }, true);
+  addEventListener('pointerup', event => {
+    if (!drag || event.button !== 0) return;
+    drag.px = event.clientX;
+    drag.py = event.clientY;
+    updateDrag();
+    endDrag();
+  }, true);
+  addEventListener('pointercancel', () => {
+    if (!drag) return;
+    drag.cancelled = true;
+    endDrag();
   }, true);
 
   for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick']) {
     document.addEventListener(type, event => {
+      if (swallow) { event.preventDefault(); event.stopPropagation(); return; }
       if (!annotating || isOurs(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -422,8 +553,8 @@
       if (el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
       const rect = el.getBoundingClientRect();
       setAnnotating(false);
-      showHighlight(el, el.tagName.toLowerCase());
-      openComposer(anchorFor(el), rect);
+      showHighlight([el], el.tagName.toLowerCase());
+      openComposer([anchorFor(el)], rect);
     }, true);
   }
 
@@ -475,18 +606,18 @@
     const box = root.querySelector(`textarea[data-box="${key}"]`);
     const text = box?.value;
     if (!text?.trim()) return;
-    await call('POST', key === 'general' ? 'annotations' : `annotations/${key}/messages`, { anchor: null, text });
+    await call('POST', key === 'general' ? 'annotations' : `annotations/${key}/messages`, { text });
     // Clear only if nothing was typed while the request was in flight.
     if (box.value === text) { box.value = ''; setTyped(key, ''); }
   }
 
   function locate(itemId) {
     const item = items.find(i => i.id === itemId);
-    const el = item && resolveAnchor(item.anchor);
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    setTimeout(() => showHighlight(el, `#${numberOf(item)}`), 350);
-    setTimeout(() => { if (!composer && !annotating) showHighlight(null); }, 2200);
+    const els = item ? resolveAll(item) : [];
+    if (!els.length) return;
+    els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    setTimeout(() => { if (!composer && !annotating) showHighlight(els, `#${numberOf(item)}`); }, 350);
+    setTimeout(() => { if (!composer && !annotating) showHighlight([]); }, 2200);
   }
 
   root.addEventListener('click', async event => {
@@ -504,7 +635,7 @@
       else if (act === 'select-note' && selectionAnchor) {
         const { anchor, rect } = selectionAnchor;
         selButton.style.display = 'none';
-        openComposer(anchor, rect);
+        openComposer([anchor], rect);
       } else if (act === 'pin') {
         panelOpen = true; store.set('panel', true); focusedItem = itemId; render();
         root.querySelector(`[data-item="${itemId}"].item`)?.scrollIntoView({ block: 'nearest' });
@@ -531,14 +662,13 @@
   });
 
   root.addEventListener('mouseover', event => {
-    const where = event.target.closest('.item');
+    const where = event.target.closest('.item, .pin');
     if (!where || composer || annotating) return;
     const item = items.find(i => i.id === where.dataset.item);
-    const el = item && resolveAnchor(item.anchor);
-    showHighlight(el, el ? `#${numberOf(item)}` : '');
+    if (item) showHighlight(resolveAll(item), `#${numberOf(item)}`);
   });
   root.addEventListener('mouseout', event => {
-    if (event.target.closest('.item') && !composer && !annotating) showHighlight(null);
+    if (event.target.closest('.item, .pin') && !composer && !annotating) showHighlight([]);
   });
 
   root.addEventListener('keydown', event => {
@@ -557,11 +687,12 @@
   // Bubble phase, so the page's own key handlers run first and can claim a key.
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
-      if (annotating) setAnnotating(false);
+      if (drag) { drag.cancelled = true; clearBox(); } // stay in annotate mode to draw again
+      else if (annotating) setAnnotating(false);
       else if (composer) closeComposer();
       return;
     }
-    if (event.defaultPrevented || event.repeat || event.isComposing || event.target === host) return;
+    if (drag || event.defaultPrevented || event.repeat || event.isComposing || event.target === host) return;
     if (typing(event.composedPath()[0])) return;
     if (event.key === 'Enter' && event.shiftKey && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void sendDrafts(); return; }
     if ((event.key === 'a' || event.key === 'A') && !event.metaKey && !event.ctrlKey && !event.altKey) setAnnotating(!annotating);
@@ -570,7 +701,7 @@
   let pinFrame = 0;
   const schedulePins = () => {
     if (pinFrame) return;
-    pinFrame = requestAnimationFrame(() => { pinFrame = 0; renderPins(); });
+    pinFrame = requestAnimationFrame(() => { pinFrame = 0; updateDrag(); drawHighlight(); renderPins(); });
   };
   addEventListener('scroll', schedulePins, true);
   addEventListener('resize', schedulePins);
