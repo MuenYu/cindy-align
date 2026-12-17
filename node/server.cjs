@@ -49,47 +49,44 @@ function loadState() {
   }
 }
 
-// Every change runs one at a time per key (a page id, or 'state'): read, change, write to disk,
-// and only then notify anyone. So nothing is delivered that is not saved first, and two
-// writes to one file never overlap.
-const locks = new Map();
-function locked(key, fn) {
-  const run = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
-  locks.set(key, run);
-  return run;
-}
+// Files here are a few KB, so they are read and written synchronously. Each change works on its
+// own copy and replaces the shared or saved one only after the write succeeded, with no `await`
+// in between: two changes cannot interleave, and nothing unsaved is ever visible or delivered.
+// Callers do all their async work (reading the request, checking files) before the change.
 
 // Write to a temporary file and rename it, so a crash never leaves a half-written file.
-async function writeJson(file, value) {
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(`${file}.tmp`, JSON.stringify(value, null, 2));
-  await fsp.rename(`${file}.tmp`, file);
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
 }
 
-function saveState() {
-  if (stateError) return Promise.reject(new Error(stateError));
-  return locked('state', () => writeJson(STATE_FILE, state));
+function updateState(change) {
+  if (stateError) throw new Error(stateError);
+  const next = structuredClone(state);
+  const result = change(next);
+  writeJson(STATE_FILE, next);
+  state = next;
+  return result;
 }
 
-const notesCache = new Map();
+const notesFile = id => path.join(NOTES_DIR, `${id}.json`);
 
 function loadNotes(id) {
-  if (notesCache.has(id)) return notesCache.get(id);
-  const notes = { seqs: {}, items: [], batches: {}, ...readJson(path.join(NOTES_DIR, `${id}.json`), {}) };
-  // Notes saved before 0.5.0 have one `anchor` (or null) instead of a list.
+  const notes = { seqs: {}, items: [], batches: {}, ...readJson(notesFile(id), {}) };
+  // Files from before 0.5.0 have one `anchor` (or null) per note instead of a list.
   notes.items = notes.items.map(({ anchor, ...item }) => ({ ...item, anchors: item.anchors ?? (anchor ? [anchor] : []) }));
-  notesCache.set(id, notes);
+  // Files from before 0.5.1 also keep finished batches.
+  for (const [key, batch] of Object.entries(notes.batches)) if (batch.result) delete notes.batches[key];
   return notes;
 }
 
-async function saveNotes(id) {
-  try {
-    await writeJson(path.join(NOTES_DIR, `${id}.json`), loadNotes(id));
-  } catch (error) {
-    notesCache.delete(id); // drop the unsaved change: the next read comes from disk again
-    throw error;
-  }
+function updateNotes(id, change) {
+  const notes = loadNotes(id);
+  const result = change(notes);
+  writeJson(notesFile(id), notes);
   broadcast(id, 'state');
+  return result;
 }
 
 function nextId(notes, prefix) {
@@ -143,37 +140,36 @@ const artifactUrl = (a, session) =>
 
 // What the AI may see: its own replies and messages the person actually sent, never drafts.
 const visible = m => m.by === 'ai' || m.state !== 'draft';
-const shownItems = id => loadNotes(id).items.filter(item => item.messages.some(visible));
-const openCount = id => shownItems(id).filter(i => i.status === 'open').length;
+const shownItems = notes => notes.items.filter(item => item.messages.some(visible));
+const openCount = notes => shownItems(notes).filter(i => i.status === 'open').length;
 
 async function openArtifact({ path: input, title, session }) {
   if (typeof session !== 'string' || !session) throw new Error('No task session.');
+  if (stateError) throw new Error(stateError);
   const target = await resolveTarget(input);
-  let artifact = findArtifact(path.join(target.root, target.file));
-  if (!artifact) {
-    artifact = { id: crypto.randomBytes(12).toString('hex'), ...target };
-    state.artifacts[artifact.id] = artifact;
-  }
-  artifact.session = session;
-  if (typeof title === 'string' && title.trim()) artifact.title = title.trim().slice(0, 120);
-  else if (!artifact.title) artifact.title = (await pageTitle(artifact)) ?? path.basename(target.root);
-  await saveState();
+  const pageName = (await pageTitle(target)) ?? path.basename(target.root);
   await ensureServer();
-  if (artifact.session !== session) throw new Error('Another task opened this page at the same moment. Try again.');
+  const artifact = updateState(next => {
+    const id = findArtifact(path.join(target.root, target.file))?.id ?? crypto.randomBytes(12).toString('hex');
+    const entry = next.artifacts[id] ??= { id, ...target };
+    entry.session = session;
+    entry.title = (typeof title === 'string' && title.trim().slice(0, 120)) || entry.title || pageName;
+    return entry;
+  });
   broadcast(artifact.id, 'reload');
   return {
     id: artifact.id,
     url: artifactUrl(artifact, session),
     path: path.join(artifact.root, artifact.file),
     title: artifact.title,
-    openAnnotations: openCount(artifact.id),
+    openAnnotations: openCount(loadNotes(artifact.id)),
   };
 }
 
 // ---------- annotations ----------
 
 function publicItems(id, { all = false } = {}) {
-  return shownItems(id)
+  return shownItems(loadNotes(id))
     .filter(item => all || item.status === 'open')
     .map(({ id: itemId, anchors, status, messages }) => ({
       id: itemId,
@@ -185,8 +181,7 @@ function publicItems(id, { all = false } = {}) {
 
 function replyAnnotations(artifact, replies) {
   if (!Array.isArray(replies) || replies.length === 0) throw new Error('replies must be a non-empty array.');
-  return locked(artifact.id, async () => {
-    const notes = loadNotes(artifact.id);
+  return updateNotes(artifact.id, notes => {
     const missing = [];
     for (const reply of replies) {
       const item = notes.items.find(i => i.id === reply?.id && i.messages.some(visible));
@@ -197,8 +192,7 @@ function replyAnnotations(artifact, replies) {
       if (reply.resolve === true) item.status = 'resolved';
       else if (reply.resolve === false) item.status = 'open';
     }
-    await saveNotes(artifact.id);
-    return { updated: replies.length - missing.length, missing, openAnnotations: openCount(artifact.id) };
+    return { updated: replies.length - missing.length, missing, openAnnotations: openCount(notes) };
   });
 }
 
@@ -236,110 +230,108 @@ function buildMessage(artifact, entries) {
   return lines.join('\n');
 }
 
-// Batches are saved with their exact text, key and task before main.js gets them. A batch left
-// pending by a previous run (worker stopped, or the result never came back) is sent once more at
-// startup with the same key and text; Cindy accepts a repeated key only once, so this cannot
-// duplicate. A batch from before batches kept their text cannot be resent safely: mark it
-// uncertain so the person checks the task.
-function resendPending(artifact) {
-  return locked(artifact.id, async () => {
-      const notes = loadNotes(artifact.id);
-      const resend = [];
-      for (const [requestKey, batch] of Object.entries(notes.batches)) {
-        if (batch.result) continue;
-        if (batch.text) {
-          batch.retried = true;
-          resend.push({ requestKey, session: batch.session, text: batch.text });
-        } else {
-          settle(notes, batch, 'uncertain', 'OLD_PENDING');
-        }
-      }
-      if (!Object.keys(notes.batches).length) return;
-      await saveNotes(artifact.id);
-      for (const params of resend) notify('align/send', params);
+// `batches` holds only the sends whose outcome is not known yet, each saved with its exact text,
+// key and task before main.js gets it. A batch is removed once its outcome is recorded.
+function sendDrafts(artifact) {
+  const { session } = artifact;
+  const batch = updateNotes(artifact.id, notes => {
+    const entries = notes.items.flatMap(item => item.messages
+      .filter(m => m.by === 'human' && m.state === 'draft')
+      .map(message => ({ item, message })));
+    if (entries.length === 0) return null;
+    const text = buildMessage(artifact, entries);
+    if (text.length > 60000) fail(400, 'This batch is too long. Remove a few notes and send again.');
+    for (const { item, message } of entries) {
+      message.state = 'pending';
+      item.status = 'open'; // a follow-up reopens a thread the AI already resolved
+    }
+    const requestKey = `align-${artifact.id}-${nextId(notes, 'b')}`;
+    notes.batches[requestKey] = { messages: entries.map(e => e.message.id), session, text };
+    return { requestKey, text, sent: entries.length };
+  });
+  if (!batch) return { sent: 0 };
+  notify('align/send', { requestKey: batch.requestKey, session, text: batch.text });
+  return { sent: batch.sent };
+}
+
+// Batches the previous run left without an outcome (the worker stopped, or the result never came
+// back). Listed at startup, so a batch sent by this run is never mistaken for one of them.
+function leftoverBatches() {
+  return Object.keys(state.artifacts).flatMap(id => {
+    try {
+      return Object.keys(loadNotes(id).batches).map(requestKey => ({ id, requestKey }));
+    } catch (error) {
+      log('cannot read notes', id, error.message);
+      return [];
+    }
   });
 }
 
-function settle(notes, batch, next, result) {
-  for (const item of notes.items) {
-    for (const m of item.messages) if (batch.messages.includes(m.id)) m.state = next;
-  }
-  batch.result = result;
-  delete batch.text; // settled: the text is no longer needed
-}
-
-async function sendBatch(artifact) {
-  const notes = loadNotes(artifact.id);
-  const entries = [];
-  for (const item of notes.items) {
-    for (const message of item.messages) {
-      if (message.by === 'human' && message.state === 'draft') entries.push({ item, message });
-    }
-  }
-  if (entries.length === 0) return { sent: 0 };
-  const text = buildMessage(artifact, entries);
-  if (text.length > 60000) throw new Error('This batch is too long. Remove a few notes and send again.');
-  const requestKey = `align-${artifact.id}-${nextId(notes, 'b')}`;
-  for (const { item, message } of entries) {
-    message.state = 'pending';
-    item.status = 'open'; // a follow-up reopens a thread the AI already resolved
-  }
-  const session = artifact.session;
-  notes.batches[requestKey] = { messages: entries.map(e => e.message.id), session, text };
-  await saveNotes(artifact.id);
+// Send a leftover batch once more with the same key, task and text. Cindy accepts a repeated key
+// only once, so this cannot duplicate it.
+function resend({ id, requestKey }) {
+  if (!loadNotes(id).batches[requestKey]) return; // its outcome arrived in the meantime
+  const { session, text } = updateNotes(id, notes => Object.assign(notes.batches[requestKey], { retried: true }));
   notify('align/send', { requestKey, session, text });
-  return { sent: entries.length, requestKey };
 }
 
 function markDelivered({ requestKey, ok, errorCode, message }) {
   const id = /^align-([0-9a-f]+)-b\d+$/.exec(requestKey ?? '')?.[1];
   if (!id || !state.artifacts[id]) return { ok: false };
-  return locked(id, async () => {
-    const notes = loadNotes(id);
+  if (!loadNotes(id).batches[requestKey]) return { ok: true }; // the first result wins
+  updateNotes(id, notes => {
     const batch = notes.batches[requestKey];
-    if (!batch || batch.result) return { ok: true }; // the first result wins
     // Back to draft (to be sent later under a new key) only when Cindy clearly refused the first
     // attempt. After a resend, or when the outcome is unknown, it may already be in the task.
     const refused = !ok && !batch.retried && errorCode !== 'DELIVERY_UNCERTAIN' && errorCode !== 'REQUEST_KEY_CONFLICT';
     const next = ok ? 'sent' : refused ? 'draft' : 'uncertain';
-    settle(notes, batch, next, ok ? 'accepted' : errorCode ?? 'SEND_FAILED');
+    for (const m of notes.items.flatMap(item => item.messages)) if (batch.messages.includes(m.id)) m.state = next;
+    delete notes.batches[requestKey];
     notes.lastError = ok ? null : `${errorCode ?? 'SEND_FAILED'}: ${message ?? 'send failed'}`;
-    await saveNotes(id);
-    return { ok: true };
   });
+  return { ok: true };
 }
 
 // ---------- HTTP ----------
 
-const clients = new Map(); // artifact id -> Set<res>
-const watchers = new Map(); // artifact id -> { watcher, timer }
+// Pages open in a browser: artifact id -> { clients: Set<res>, watcher, timer }. An entry exists
+// while at least one tab is connected.
+const viewers = new Map();
 
 function broadcast(id, event) {
-  for (const res of clients.get(id) ?? []) res.write(`event: ${event}\ndata: {}\n\n`);
+  for (const res of viewers.get(id)?.clients ?? []) res.write(`event: ${event}\ndata: {}\n\n`);
 }
 
-function watch(artifact) {
-  if (watchers.has(artifact.id)) return;
+function connectViewer(artifact, res) {
+  const { id, root } = artifact;
+  if (!viewers.has(id)) viewers.set(id, { clients: new Set(), watcher: null, timer: null });
+  const viewer = viewers.get(id);
+  viewer.clients.add(res);
+  viewer.watcher ??= watchFolder(root, viewer, () => broadcast(id, 'reload'));
+  res.on('close', () => {
+    viewer.clients.delete(res);
+    if (viewer.clients.size) return;
+    clearTimeout(viewer.timer);
+    viewer.watcher?.close();
+    viewers.delete(id);
+  });
+}
+
+// Without a watcher the page still works, it just does not reload by itself; the next tab to
+// connect tries again.
+function watchFolder(root, viewer, changed) {
   try {
-    const entry = { timer: null };
-    entry.watcher = fs.watch(artifact.root, { recursive: true }, (_type, name) => {
+    const watcher = fs.watch(root, { recursive: true }, (_type, name) => {
       if (name && name.split(path.sep).some(part => part.startsWith('.'))) return;
-      clearTimeout(entry.timer);
-      entry.timer = setTimeout(() => broadcast(artifact.id, 'reload'), 200);
+      clearTimeout(viewer.timer);
+      viewer.timer = setTimeout(changed, 200);
     });
-    entry.watcher.on('error', () => unwatch(artifact.id));
-    watchers.set(artifact.id, entry);
+    watcher.on('error', () => { watcher.close(); viewer.watcher = null; });
+    return watcher;
   } catch (error) {
-    log('watch failed', artifact.root, error.message);
+    log('watch failed', root, error.message);
+    return null;
   }
-}
-
-function unwatch(id) {
-  const entry = watchers.get(id);
-  if (!entry) return;
-  clearTimeout(entry.timer);
-  entry.watcher.close();
-  watchers.delete(id);
 }
 
 const MIME = {
@@ -356,12 +348,17 @@ function send(res, status, body, type = 'application/json') {
   res.end(payload);
 }
 
+// Stop a request with this HTTP status. Thrown inside a change, nothing is saved.
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
 async function readBody(req) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1024 * 1024) throw new Error('Body too large.');
+    if (size > 1024 * 1024) fail(413, 'Body too large.');
     chunks.push(chunk);
   }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
@@ -383,7 +380,13 @@ function injectOverlay(html, artifact) {
 const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const MAX_NOTE = 8000;
 const MAX_ANCHORS = 50; // same limit as the overlay
-const noteText = value => (typeof value === 'string' ? value.trim() : '');
+
+function newDraft(notes, value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) fail(400, 'The note is empty.');
+  if (text.length > MAX_NOTE) fail(400, `The note is too long (over ${MAX_NOTE} characters).`);
+  return { id: nextId(notes, 'm'), by: 'human', text, state: 'draft' };
+}
 
 function cleanAnchor(anchor) {
   if (!anchor || typeof anchor !== 'object') return null;
@@ -395,87 +398,68 @@ function cleanAnchor(anchor) {
   return Object.keys(out).length ? out : null;
 }
 
-async function handleApi(req, res, artifact, rest) {
-  const notes = loadNotes(artifact.id);
+async function handleApi(req, res, id, rest) {
   const method = req.method;
   if (rest === 'events' && method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     res.write('retry: 1000\n\n');
-    if (!clients.has(artifact.id)) clients.set(artifact.id, new Set());
-    clients.get(artifact.id).add(res);
-    watch(artifact);
+    connectViewer(state.artifacts[id], res);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
-    req.on('close', () => {
-      clearInterval(ping);
-      const set = clients.get(artifact.id);
-      set?.delete(res);
-      if (!set?.size) unwatch(artifact.id);
-    });
+    res.on('close', () => clearInterval(ping));
     return;
   }
   if (rest === 'state' && method === 'GET') {
-    return send(res, 200, { title: artifact.title, items: notes.items, lastError: notes.lastError ?? null });
+    const notes = loadNotes(id);
+    return send(res, 200, { items: notes.items, lastError: notes.lastError ?? null });
   }
-  if (method === 'GET') return send(res, 404, { error: 'not found' });
+  if (method === 'GET') fail(404, 'not found');
 
-  if (req.headers.origin !== `http://127.0.0.1:${state.port}`) return send(res, 403, { error: 'origin' });
-  // Only a tab opened for the task that owns the page may change it. Older tabs, and pages
-  // reached by a link that dropped ?task=, are read-only.
-  if (req.headers['x-align-task'] !== artifact.session) {
-    return send(res, 409, { error: 'This tab is read-only: the page belongs to another task, or was not opened by Align. Ask the AI to open it again with align_open.' });
-  }
+  if (req.headers.origin !== `http://127.0.0.1:${state.port}`) fail(403, 'origin');
   const body = await readBody(req);
-  return locked(artifact.id, () => mutate(res, artifact, rest, method, body));
+  // Only a tab opened for the task that owns the page may change it. Older tabs, and pages
+  // reached by a link that dropped ?task=, are read-only. Checked after the body has arrived,
+  // because another task may take the page over in the meantime.
+  const artifact = state.artifacts[id];
+  if (req.headers['x-align-task'] !== artifact.session) {
+    fail(409, 'This tab is read-only: the page belongs to another task, or was not opened by Align. Ask the AI to open it again with align_open.');
+  }
+  if (rest === 'send' && method === 'POST') return send(res, 200, sendDrafts(artifact));
+  return send(res, 200, updateNotes(id, notes => editNotes(notes, method, rest, body)));
 }
 
-async function mutate(res, artifact, rest, method, body) {
-  const notes = loadNotes(artifact.id);
-
+// The person's edits to their notes.
+function editNotes(notes, method, rest, body) {
   if (rest === 'annotations' && method === 'POST') {
-    const text = noteText(body.text);
-    if (!text) return send(res, 400, { error: 'The note is empty.' });
-    if (text.length > MAX_NOTE) return send(res, 400, { error: `The note is too long (over ${MAX_NOTE} characters).` });
     // A tab still running the overlay from before 0.5.0 sends a single `anchor`.
     const given = Array.isArray(body.anchors) ? body.anchors : [body.anchor];
-    if (given.length > MAX_ANCHORS) return send(res, 400, { error: `Too many elements (over ${MAX_ANCHORS}).` });
+    if (given.length > MAX_ANCHORS) fail(400, `Too many elements (over ${MAX_ANCHORS}).`);
     const item = {
       id: nextId(notes, 'n'), anchors: given.map(cleanAnchor).filter(Boolean), status: 'open',
-      messages: [{ id: nextId(notes, 'm'), by: 'human', text, state: 'draft' }],
+      messages: [newDraft(notes, body.text)],
     };
     notes.items.push(item);
-    await saveNotes(artifact.id);
-    return send(res, 200, item);
+    return item;
   }
-  if (rest === 'send' && method === 'POST') {
-    return send(res, 200, await sendBatch(artifact));
-  }
-  const match = /^annotations\/(n\d+)(?:\/messages(?:\/(m\d+))?)?$/.exec(rest);
-  const item = match && notes.items.find(i => i.id === match[1]);
-  if (!item) return send(res, 404, { error: 'not found' });
-  const isMessages = rest.includes('/messages');
 
-  if (isMessages && !match[2] && method === 'POST') {
-    const text = noteText(body.text);
-    if (!text) return send(res, 400, { error: 'The reply is empty.' });
-    if (text.length > MAX_NOTE) return send(res, 400, { error: `The reply is too long (over ${MAX_NOTE} characters).` });
-    item.messages.push({ id: nextId(notes, 'm'), by: 'human', text, state: 'draft' });
+  const [, itemId, messages, messageId] = /^annotations\/(n\d+)(?:\/(messages)(?:\/(m\d+))?)?$/.exec(rest) ?? [];
+  const item = notes.items.find(i => i.id === itemId);
+  if (!item) fail(404, 'not found');
+
+  if (method === 'PATCH' && !messages) {
+    if (body.status !== 'open' && body.status !== 'resolved') fail(400, 'status');
+    item.status = body.status;
+  } else if (method === 'POST' && messages && !messageId) {
+    item.messages.push(newDraft(notes, body.text));
     item.status = 'open';
-  } else if (isMessages && match[2] && method === 'DELETE') {
-    const index = item.messages.findIndex(m => m.id === match[2] && m.by === 'human' && m.state === 'draft');
-    if (index < 0) return send(res, 409, { error: 'Only unsent drafts can be withdrawn.' });
+  } else if (method === 'DELETE' && messageId) {
+    const index = item.messages.findIndex(m => m.id === messageId && m.by === 'human' && m.state === 'draft');
+    if (index < 0) fail(409, 'Only unsent drafts can be withdrawn.');
     item.messages.splice(index, 1);
     if (item.messages.length === 0) notes.items.splice(notes.items.indexOf(item), 1);
-  } else if (!isMessages && method === 'PATCH') {
-    if (body.status !== 'open' && body.status !== 'resolved') return send(res, 400, { error: 'status' });
-    item.status = body.status;
-  } else if (!isMessages && method === 'DELETE') {
-    if (item.messages.some(m => m.by === 'ai' || m.state !== 'draft')) return send(res, 409, { error: 'A sent note cannot be deleted; resolve it instead.' });
-    notes.items.splice(notes.items.indexOf(item), 1);
   } else {
-    return send(res, 405, { error: 'method' });
+    fail(405, 'method');
   }
-  await saveNotes(artifact.id);
-  return send(res, 200, { ok: true });
+  return { ok: true };
 }
 
 async function handle(req, res) {
@@ -500,7 +484,7 @@ async function handle(req, res) {
   if (rel === '__align/overlay.js') {
     return send(res, 200, await fsp.readFile(OVERLAY_FILE), MIME['.js']);
   }
-  if (rel.startsWith('__align/')) return handleApi(req, res, artifact, rel.slice('__align/'.length));
+  if (rel.startsWith('__align/')) return handleApi(req, res, artifact.id, rel.slice('__align/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method', 'text/plain');
 
   if (rel === '' || rel.endsWith('/')) rel += rel === '' ? artifact.file : 'index.html';
@@ -524,8 +508,8 @@ function listen(port) {
   return new Promise((resolve, reject) => {
     const candidate = http.createServer((req, res) => {
       handle(req, res).catch(error => {
-        log('request failed', req.url, error.stack ?? error.message);
-        if (!res.headersSent) send(res, 500, { error: error.message });
+        if (!error.status) log('request failed', req.url, error.stack ?? error.message);
+        if (!res.headersSent) send(res, error.status ?? 500, { error: error.message });
         else res.end();
       });
     });
@@ -554,10 +538,7 @@ async function startServer() {
     }
   }
   const port = server.address().port;
-  if (state.port !== port) {
-    state.port = port;
-    await saveState();
-  }
+  if (state.port !== port) updateState(next => { next.port = port; });
   log('listening on', port);
 }
 
@@ -607,9 +588,10 @@ loadState();
 // retry batches left pending by the previous run once main.js is listening.
 if (Object.keys(state.artifacts).length) {
   ensureServer().catch(error => log('server start failed', error.message));
+  const leftovers = leftoverBatches();
   setTimeout(() => {
-    for (const artifact of Object.values(state.artifacts)) {
-      resendPending(artifact).catch(error => log('resend failed', artifact.id, error.message));
+    for (const batch of leftovers) {
+      try { resend(batch); } catch (error) { log('resend failed', batch.requestKey, error.message); }
     }
   }, 3000);
 }

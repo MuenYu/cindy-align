@@ -27,8 +27,8 @@
   let drag = null; // a press in annotate mode: { x, y (page coordinates), px, py (pointer), box, els, cancelled }
   let focusedItem = null;
   let panelStale = false;
-  // Unsaved text in the panel, by box: 'general' (page note) or a thread id (reply). Kept outside
-  // the DOM so closing the panel, re-rendering or reloading the page never loses it.
+  // Unsaved text by box: 'note' (the popup), 'general' (page note) or a thread id (reply). Kept
+  // outside the DOM so closing the panel, re-rendering or reloading the page never loses it.
   const typed = store.get('typed', {});
   const setTyped = (key, value) => {
     if (value) typed[key] = value; else delete typed[key];
@@ -89,7 +89,7 @@
     }
   }
 
-  const resolveAll = item => [...new Set(item.anchors.map(resolveAnchor).filter(Boolean))];
+  const resolveAll = anchors => [...new Set(anchors.map(resolveAnchor).filter(Boolean))];
 
   // ---------- box selection ----------
 
@@ -147,7 +147,7 @@
       lastError = data.lastError;
       // Forget unsaved replies to threads that no longer exist.
       for (const key of Object.keys(typed)) {
-        if (key !== 'general' && !items.some(i => i.id === key)) setTyped(key, '');
+        if (/^n\d+$/.test(key) && !items.some(i => i.id === key)) setTyped(key, '');
       }
       render();
     } catch (error) {
@@ -292,7 +292,7 @@
 
   const STATE_LABEL = { draft: 'Not sent', pending: 'Sending…', sent: 'Sent', uncertain: 'Delivery unknown: check the task' };
 
-  const isBusy = () => !!drag || Object.keys(typed).length > 0 || (!!composer && !!root.querySelector('.pop textarea')?.value.trim());
+  const isBusy = () => !!drag || Object.keys(typed).length > 0;
 
   function renderBar() {
     const drafts = draftCount();
@@ -320,7 +320,7 @@
         ${lastError ? `<div class="error">Last send failed: ${esc(lastError)}</div>` : ''}
         <div class="general">
           <textarea data-box="general" placeholder="A note on the whole page…">${esc(typed.general ?? '')}</textarea>
-          <div class="row"><span class="hint">⌘↵ save as draft</span><button data-act="submit" data-box="general">Add</button></div>
+          <div class="row"><span class="hint">⌘↵ save as draft</span><button data-act="save" data-box="general">Add</button></div>
         </div>
         <div class="list">
           ${shown.length ? shown.map(item => {
@@ -328,7 +328,6 @@
             const missing = item.anchors.filter(a => !resolveAnchor(a)).length;
             const lost = missing === 0 ? '' : total === 1 ? ' (not found)' : ` (${missing} of ${total} not found)`;
             const quote = item.anchors[0]?.quote;
-            const canDelete = item.messages.every(m => m.by === 'human' && m.state === 'draft');
             return `
             <div class="item ${item.status} ${focusedItem === item.id ? 'focus' : ''}" data-item="${item.id}">
               <div class="head">
@@ -337,7 +336,6 @@
                 ${item.status === 'open'
                   ? '<button class="link" data-act="resolve" title="Resolve">✓</button>'
                   : '<button class="link" data-act="reopen" title="Reopen">↺</button>'}
-                ${canDelete ? '<button class="link" data-act="delete" title="Delete">🗑</button>' : ''}
               </div>
               ${quote ? `<div class="quote">${esc(quote)}</div>` : ''}
               ${item.messages.map(m => `
@@ -349,7 +347,7 @@
               ${item.status === 'open' || typed[item.id] ? `
                 <div class="reply">
                   <textarea data-box="${item.id}" placeholder="Reply or follow up…">${esc(typed[item.id] ?? '')}</textarea>
-                  <div class="row"><button data-act="submit" data-box="${item.id}">Add reply</button></div>
+                  <div class="row"><button data-act="save" data-box="${item.id}">Add reply</button></div>
                 </div>` : ''}
             </div>`;
           }).join('') : '<div class="empty">No annotations yet. Click “✎ Annotate” and click an element or drag a box around several, or select some text.</div>'}
@@ -363,7 +361,7 @@
     layer.innerHTML = '';
     for (const item of openItems()) {
       // One pin per note, on its first element that is in view.
-      const rect = resolveAll(item).map(el => el.getBoundingClientRect())
+      const rect = resolveAll(item.anchors).map(el => el.getBoundingClientRect())
         .find(r => r.bottom >= 0 && r.top <= innerHeight && (r.width || r.height));
       if (!rect) continue;
       const pin = document.createElement('div');
@@ -413,41 +411,78 @@
 
   // ---------- composer ----------
 
+  // Open the popup for these elements, outlined and with the popup clear of them.
+  function compose(els, anchors = els.map(el => anchorFor(el))) {
+    showHighlight(els, els.length === 1 ? els[0].tagName.toLowerCase() : `${els.length} elements`);
+    const rects = els.map(el => el.getBoundingClientRect());
+    openComposer(anchors, {
+      left: Math.min(...rects.map(r => r.left)),
+      top: Math.min(...rects.map(r => r.top)),
+      bottom: Math.max(...rects.map(r => r.bottom)),
+    });
+  }
+
   function openComposer(anchors, rect) {
     composer = { anchors };
+    store.set('composer', anchors);
     const quote = anchors[0].quote;
     const pop = $('.pop-slot');
     pop.innerHTML = `
       <div class="pop">
         <div class="target">${esc(quote ? `“${quote.slice(0, 60)}”` : describe(anchors))}</div>
-        <textarea placeholder="Your thought, question or requested change…"></textarea>
-        <div class="row"><span class="hint">⌘↵ save as draft</span><button data-act="cancel-note">Cancel</button><button class="primary" data-act="save-note">Save</button></div>
+        <textarea data-box="note" placeholder="Your thought, question or requested change…">${esc(typed.note ?? '')}</textarea>
+        <div class="row"><span class="hint">⌘↵ save as draft</span><button data-act="cancel-note">Cancel</button><button class="primary" data-act="save" data-box="note">Save</button></div>
       </div>`;
     const box = pop.querySelector('.pop');
     const left = Math.max(8, Math.min(rect.left, innerWidth - box.offsetWidth - 8));
     const below = rect.bottom + 8;
     const top = below + 170 < innerHeight ? below : Math.max(8, rect.top - 178);
     Object.assign(box.style, { left: `${left}px`, top: `${top}px` });
-    box.querySelector('textarea').focus();
+    const field = box.querySelector('textarea');
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length); // after restored text
   }
 
   function closeComposer() {
     composer = null;
+    store.set('composer', null);
+    setTyped('note', '');
     $('.pop-slot').innerHTML = '';
     showHighlight([]);
     if (pendingReload && !isBusy()) reloadPage();
   }
 
-  async function saveComposer() {
-    const text = root.querySelector('.pop textarea')?.value.trim();
-    if (!text || !composer) return;
+  // After a reload, bring back the popup that was open.
+  function restoreComposer() {
+    const anchors = store.get('composer', null);
+    if (!anchors) return;
+    const els = resolveAll(anchors);
+    if (els.length) compose(els, anchors);
+    else openComposer(anchors, { left: 8, top: 8, bottom: 8 }); // the AI removed them
+  }
+
+  // Save one box as a draft: the popup, the page note or a reply in a thread.
+  const saving = new Set();
+  async function saveDraft(key) {
+    const text = typed[key];
+    if (!text || saving.has(key)) return;
+    const from = composer;
+    saving.add(key);
     try {
-      await call('POST', 'annotations', { anchors: composer.anchors, text });
-      closeComposer();
-      await refresh();
+      if (key === 'note') await call('POST', 'annotations', { anchors: from.anchors, text });
+      else if (key === 'general') await call('POST', 'annotations', { anchors: [], text });
+      else await call('POST', `annotations/${key}/messages`, { text });
       toast('Saved as a draft. Send when you are ready.');
+      // Keep the box if more was typed, or another popup was opened, during the request.
+      if (typed[key] !== text || (key === 'note' && composer !== from)) return;
+      if (key === 'note') return closeComposer();
+      setTyped(key, '');
+      const box = root.querySelector(`textarea[data-box="${key}"]`);
+      if (box) box.value = '';
     } catch (error) {
       toast(`Could not save: ${error.message}`);
+    } finally {
+      saving.delete(key);
     }
   }
 
@@ -511,12 +546,7 @@
     if (!cancelled && els.length > MAX_ANCHORS) toast(`${els.length} elements is too many (limit ${MAX_ANCHORS}). Draw a smaller box, or cover whole blocks.`);
     else if (!cancelled && els.length) {
       setAnnotating(false);
-      showHighlight(els, els.length === 1 ? els[0].tagName.toLowerCase() : `${els.length} elements`);
-      // Place the note clear of the selected elements, which can extend past the box.
-      const rects = els.map(el => el.getBoundingClientRect());
-      const top = Math.min(...rects.map(r => r.top));
-      const bottom = Math.max(...rects.map(r => r.bottom));
-      openComposer(els.map(el => anchorFor(el)), { left: box.left, top, bottom });
+      compose(els);
       return;
     }
     if (pendingReload && !isBusy()) reloadPage();
@@ -551,10 +581,8 @@
       if (type !== 'click' || composer) return;
       const el = event.target;
       if (el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
-      const rect = el.getBoundingClientRect();
       setAnnotating(false);
-      showHighlight([el], el.tagName.toLowerCase());
-      openComposer([anchorFor(el)], rect);
+      compose([el]);
     }, true);
   }
 
@@ -593,27 +621,16 @@
   async function sendDrafts() {
     if (!draftCount()) return;
     try {
-      const result = await call('POST', 'send', { task });
+      const result = await call('POST', 'send');
       toast(result.sent ? `Sending ${result.sent} to the AI` : 'Nothing to send');
-      await refresh();
     } catch (error) {
       toast(`Send failed: ${error.message}`);
     }
   }
 
-  // Save a panel box as a draft: a page-level note, or a reply in a thread.
-  async function submitBox(key) {
-    const box = root.querySelector(`textarea[data-box="${key}"]`);
-    const text = box?.value;
-    if (!text?.trim()) return;
-    await call('POST', key === 'general' ? 'annotations' : `annotations/${key}/messages`, { text });
-    // Clear only if nothing was typed while the request was in flight.
-    if (box.value === text) { box.value = ''; setTyped(key, ''); }
-  }
-
   function locate(itemId) {
     const item = items.find(i => i.id === itemId);
-    const els = item ? resolveAll(item) : [];
+    const els = item ? resolveAll(item.anchors) : [];
     if (!els.length) return;
     els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
     setTimeout(() => { if (!composer && !annotating) showHighlight(els, `#${numberOf(item)}`); }, 350);
@@ -630,7 +647,7 @@
       else if (act === 'toggle-panel') { panelOpen = !panelOpen; store.set('panel', panelOpen); render(); }
       else if (act === 'send') await sendDrafts();
       else if (act === 'reload') reloadPage();
-      else if (act === 'save-note') await saveComposer();
+      else if (act === 'save') await saveDraft(target.dataset.box);
       else if (act === 'cancel-note') closeComposer();
       else if (act === 'select-note' && selectionAnchor) {
         const { anchor, rect } = selectionAnchor;
@@ -642,9 +659,7 @@
       } else if (act === 'locate') { focusedItem = itemId; closePanelIfNarrow(); renderPanel(); locate(itemId); }
       else if (act === 'resolve' || act === 'reopen') {
         await call('PATCH', `annotations/${itemId}`, { status: act === 'resolve' ? 'resolved' : 'open' });
-      } else if (act === 'delete') await call('DELETE', `annotations/${itemId}`);
-      else if (act === 'delete-msg') await call('DELETE', `annotations/${itemId}/messages/${target.dataset.msg}`);
-      else if (act === 'submit') await submitBox(target.dataset.box);
+      } else if (act === 'delete-msg') await call('DELETE', `annotations/${itemId}/messages/${target.dataset.msg}`);
     } catch (error) {
       toast(error.message);
     }
@@ -665,7 +680,7 @@
     const where = event.target.closest('.item, .pin');
     if (!where || composer || annotating) return;
     const item = items.find(i => i.id === where.dataset.item);
-    if (item) showHighlight(resolveAll(item), `#${numberOf(item)}`);
+    if (item) showHighlight(resolveAll(item.anchors), `#${numberOf(item)}`);
   });
   root.addEventListener('mouseout', event => {
     if (event.target.closest('.item, .pin') && !composer && !annotating) showHighlight([]);
@@ -676,8 +691,7 @@
       event.preventDefault();
       const box = event.target;
       if (event.shiftKey) return void sendDrafts();
-      if (box.closest('.pop')) return void saveComposer();
-      if (box.dataset.box) return void submitBox(box.dataset.box).catch(error => toast(error.message));
+      if (box.dataset.box) return void saveDraft(box.dataset.box);
     }
     if (event.key === 'Escape' && composer) closeComposer();
     event.stopPropagation();
@@ -712,10 +726,11 @@
   function boot() {
     document.documentElement.appendChild(host);
     const scroll = store.get('scroll', null);
-    if (scroll) {
-      store.set('scroll', null);
-      requestAnimationFrame(() => scrollTo(scroll[0], scroll[1]));
-    }
+    store.set('scroll', null);
+    requestAnimationFrame(() => {
+      if (scroll) scrollTo(scroll[0], scroll[1]);
+      restoreComposer();
+    });
     render();
     connect();
   }

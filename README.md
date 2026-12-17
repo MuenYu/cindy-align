@@ -30,4 +30,4 @@ Agent ──align_open(path)──▶ main.js ──node.request──▶ node/s
 - **Select text**: an "Annotate selection" button appears; the note keeps the quote.
 - **💬**: list of threads, replies, resolve/reopen, page-level notes.
 - **Send to AI**: sends all drafts as one message. Notes stay drafts until you send.
-- If the AI changes the file while you are typing, the reload waits and the toolbar shows "Page updated · Reload".
+- If the AI changes the file while you are typing, the reload waits and the toolbar shows "Page updated · Reload". Unsaved text, including an open note, survives the reload.
