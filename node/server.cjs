@@ -18,8 +18,6 @@ const STATE_DIR = path.join(os.homedir(), '.align');
 const STATE_FILE = path.join(STATE_DIR, 'state.json');
 const NOTES_DIR = path.join(STATE_DIR, 'annotations');
 const PREFERRED_PORT = 47860;
-const OVERLAY_FILE = path.join(__dirname, 'overlay.js');
-const BASE_CSS_FILE = path.join(__dirname, 'base.css');
 const WAITING_FILE = path.join(__dirname, 'waiting.html'); // shown until the AI has written the page
 const GUIDE_FILE = path.join(__dirname, 'guide.md'); // how to write a page, returned by align_open
 const PAGES_DIR = path.join(STATE_DIR, 'artifacts');
@@ -75,14 +73,7 @@ function updateState(change) {
 
 const notesFile = id => path.join(NOTES_DIR, `${id}.json`);
 
-function loadNotes(id) {
-  const notes = { seqs: {}, items: [], batches: {}, ...readJson(notesFile(id), {}) };
-  // Files from before 0.5.0 have one `anchor` (or null) per note instead of a list.
-  notes.items = notes.items.map(({ anchor, ...item }) => ({ ...item, anchors: item.anchors ?? (anchor ? [anchor] : []) }));
-  // Files from before 0.5.1 also keep finished batches.
-  for (const [key, batch] of Object.entries(notes.batches)) if (batch.result) delete notes.batches[key];
-  return notes;
-}
+const loadNotes = id => ({ seqs: {}, items: [], batches: {}, ...readJson(notesFile(id), {}) });
 
 function updateNotes(id, change) {
   const notes = loadNotes(id);
@@ -356,6 +347,12 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
 };
 
+// The plugin's own files, served to every page.
+const ASSETS = {
+  '__align/base.css': [path.join(__dirname, 'base.css'), MIME['.css']],
+  '__align/overlay.js': [path.join(__dirname, 'overlay.js'), MIME['.js']],
+};
+
 function send(res, status, body, type = 'application/json') {
   const payload = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -391,7 +388,7 @@ function injectOverlay(html, artifact) {
   return at >= 0 ? html.slice(0, at) + tag + html.slice(at) : html + tag;
 }
 
-const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 const MAX_NOTE = 8000;
 const MAX_ANCHORS = 50;
 
@@ -403,13 +400,9 @@ function newDraft(notes, value) {
 }
 
 function cleanAnchor(anchor) {
-  if (!anchor || typeof anchor !== 'object') return null;
-  const out = {};
-  for (const [key, max] of [['aid', 120], ['quote', 1000]]) {
-    const value = cleanText(anchor[key], max);
-    if (value) out[key] = value;
-  }
-  return Object.keys(out).length ? out : null;
+  const aid = clip(anchor?.aid, 120);
+  const quote = clip(anchor?.quote, 1000);
+  return aid || quote ? { ...(aid && { aid }), ...(quote && { quote }) } : null;
 }
 
 async function handleApi(req, res, id, rest) {
@@ -491,12 +484,7 @@ async function handle(req, res) {
   } catch {
     return send(res, 400, 'bad path', 'text/plain');
   }
-  if (rel === '__align/base.css') {
-    return send(res, 200, await fsp.readFile(BASE_CSS_FILE), MIME['.css']);
-  }
-  if (rel === '__align/overlay.js') {
-    return send(res, 200, await fsp.readFile(OVERLAY_FILE), MIME['.js']);
-  }
+  if (ASSETS[rel]) return send(res, 200, await fsp.readFile(ASSETS[rel][0]), ASSETS[rel][1]);
   if (rel.startsWith('__align/')) return handleApi(req, res, artifact.id, rel.slice('__align/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method', 'text/plain');
 

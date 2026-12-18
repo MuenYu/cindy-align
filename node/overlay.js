@@ -236,6 +236,8 @@
   const STATE_LABEL = { draft: 'Not sent', pending: 'Sending…', sent: 'Sent', uncertain: 'Delivery unknown: check the task' };
 
   const isBusy = () => !!drag || Object.keys(typed).length > 0;
+  // A reload the AI caused waits while the person is typing or dragging.
+  const reloadIfIdle = () => pendingReload && !isBusy() && reloadPage();
 
   function renderBar() {
     const drafts = draftCount();
@@ -393,7 +395,7 @@
     setTyped('note', '');
     $('.pop-slot').innerHTML = '';
     showHighlight([]);
-    if (pendingReload && !isBusy()) reloadPage();
+    reloadIfIdle();
   }
 
   // After a reload, bring back the popup that was open.
@@ -434,9 +436,8 @@
 
   const isOurs = target => target === host || host.contains(target);
 
-  function closePanelIfNarrow() {
-    if (panelOpen && narrow()) { panelOpen = false; store.set('panel', false); render(); }
-  }
+  const setPanel = open => { panelOpen = open; store.set('panel', open); render(); };
+  const closePanelIfNarrow = () => panelOpen && narrow() && setPanel(false);
 
   function setAnnotating(on) {
     annotating = on;
@@ -489,7 +490,7 @@
       compose(els);
       return;
     }
-    if (pendingReload && !isBusy()) reloadPage();
+    reloadIfIdle();
   }
 
   addEventListener('pointermove', event => {
@@ -580,7 +581,7 @@
     const itemId = target.closest('[data-item]')?.dataset.item;
     try {
       if (act === 'toggle-annotate') setAnnotating(!annotating);
-      else if (act === 'toggle-panel') { panelOpen = !panelOpen; store.set('panel', panelOpen); render(); }
+      else if (act === 'toggle-panel') setPanel(!panelOpen);
       else if (act === 'send') await sendDrafts();
       else if (act === 'reload') reloadPage();
       else if (act === 'save') await saveDraft(target.dataset.box);
@@ -590,7 +591,7 @@
         selButton.style.display = 'none';
         openComposer([anchor], rect);
       } else if (act === 'pin') {
-        panelOpen = true; store.set('panel', true); focusedItem = itemId; render();
+        focusedItem = itemId; setPanel(true);
         root.querySelector(`[data-item="${itemId}"].item`)?.scrollIntoView({ block: 'nearest' });
       } else if (act === 'locate') { focusedItem = itemId; closePanelIfNarrow(); renderPanel(); locate(itemId); }
       else if (act === 'resolve' || act === 'reopen') {
@@ -608,7 +609,7 @@
   root.addEventListener('focusout', () => {
     setTimeout(() => {
       if (panelStale && root.activeElement?.tagName !== 'TEXTAREA') renderPanel();
-      if (pendingReload && !isBusy()) reloadPage();
+      reloadIfIdle();
     });
   });
 

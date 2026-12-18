@@ -13,12 +13,8 @@ async function deliver({ requestKey, session, text }) {
 }
 
 async function sendToTask(session, requestKey, text) {
-  let target;
-  try {
-    target = await cindy.targets.resolve({ session });
-  } catch (error) {
-    return { ok: false, errorCode: 'SEND_FAILED', message: error?.message ?? String(error) };
-  }
+  const target = await cindy.targets.resolve({ session }).catch(error => ({ error }));
+  if (target?.error) return { ok: false, errorCode: 'SEND_FAILED', message: target.error.message ?? String(target.error) };
   if (target?.kind !== 'task' && target?.kind !== 'bot') {
     return { ok: false, errorCode: 'TARGET_UNAVAILABLE', message: 'The task that opened this page is no longer available. Ask the AI to open it again in a new task.' };
   }

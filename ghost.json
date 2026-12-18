@@ -4,7 +4,7 @@
   "id": "align",
   "name": "Align",
   "author": "mashiro",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Align ideas with the AI: it writes a page, you annotate blocks or text on it, and your notes go back to the task.",
   "whenToUse": "Aligning on a plan, spec, architecture, design, UI mockup or options before or while building, or any explanation the person wants to mark up element by element.",
   "entry": "main.js",
