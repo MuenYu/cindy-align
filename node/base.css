@@ -152,13 +152,4 @@
     display: grid; gap: 1rem; margin: 0 0 1.2em;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   }
-
-  /* Marks a block that changed in the latest round. */
-  /* Table rows cannot hold a positioned pseudo-element (it becomes an extra cell). */
-  tr.changed > :first-child { box-shadow: inset 3px 0 0 var(--a-change-line); }
-  .changed:not(tr) { position: relative; }
-  .changed:not(tr)::before {
-    content: ""; position: absolute; left: -.7rem; top: .15em; bottom: .15em;
-    width: 3px; border-radius: 2px; background: var(--a-change-line);
-  }
 }

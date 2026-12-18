@@ -60,7 +60,7 @@ async function handleTool(msg) {
     const method = args.action === 'reply' ? 'annotations/reply' : args.action === 'read' ? 'annotations/read' : null;
     if (!method) return fail('INVALID_ARGS', 'action must be read or reply.');
     const result = await nodeRequest(method, {
-      artifact: args.artifact, all: args.all, replies: args.replies, session: ctx.session_id,
+      artifact: args.artifact, all: args.all, replies: args.replies, blocks: args.blocks, session: ctx.session_id,
     });
     if (!result.ok) return fail('ANNOTATIONS_FAILED', result.message ?? 'Align could not complete the request.');
     return reply({ ok: true, result: result.result });

@@ -2,8 +2,8 @@ If `file` does not exist yet, write the page there; its folder exists. The sideb
 
 The person's notes arrive as a message starting with `[Align]`. For each round:
 
-- Edit the same file. Put class `changed` on the blocks you changed and remove it from earlier rounds.
-- Reply once to each id with `align_annotations`: what changed, or your question. `resolve: true` only when settled; if your reply asks anything, leave it open.
+- Make the changes and the replies in one `align_annotations` reply call. Put the full new HTML of each changed block in `blocks`, keyed by its `data-aid`; to add a block, replace a neighbour or the parent with the old and the new one. The person sees those blocks marked as changed. Edit the file only for what lies outside blocks, such as styles, and change only what the notes need; never rewrite the whole file.
+- Reply once to each id: what changed, or your question. `resolve: true` only when settled; if your reply asks anything, leave it open.
 
 Once they are satisfied, summarise the result in chat if further work depends on it.
 
@@ -24,5 +24,5 @@ Plain semantic HTML is already styled, with light and dark themes. Restyle eleme
 - Never set width, margin, padding, font or background on `html` or `body`. Only exception: `body { max-width: none }` for full-width layouts.
 - Wrap tables wider than about 600 px in `<div style="overflow-x:auto">`.
 - Classes: `callout` + tone (start with a `<strong>` title), `badge` + tone, `card` (+ `recommended` for your pick), `grid` (side-by-side cards that stack when narrow), `lead` (intro), `muted`.
-- Tones, only for these meanings: `decide` (the person must decide or answer), `risk` (risk, objection, cost), `agree` (settled), `change` (changed this round), `note` (neutral).
+- Tones, only for these meanings: `decide` (the person must decide or answer), `risk` (risk, objection, cost), `agree` (settled), `change` (what changed, e.g. a summary of this round), `note` (neutral).
 - Your own CSS overrides the base. Use its colour tokens so dark mode works: `--a-bg`, `--a-surface`, `--a-fg`, `--a-muted`, `--a-line`, `--a-accent`, `--a-<tone>-fg|bg|line` (not for `note`). If you must hard-code colours, set text and background together and add `:root { color-scheme: light }`.

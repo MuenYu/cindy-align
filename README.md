@@ -33,4 +33,5 @@ Start with `$align <topic>`, or just ask to align on something.
 - **Select text**: an "Annotate selection" button appears; the note keeps the quote. This also works where the AI gave no `data-aid`.
 - **💬**: list of threads, replies, resolve/reopen, page-level notes.
 - **Send to AI**: sends all drafts as one message. Notes stay drafts until you send.
+- A bar left of a block marks what the AI changed in its latest round. The AI changes a page block by block: `align_annotations` reply takes the new HTML of each block by `data-aid`, so it never rewrites the whole file.
 - If the AI changes the file while you are typing, the reload waits and the toolbar shows "Page updated · Reload". Unsaved text, including an open note, survives the reload.

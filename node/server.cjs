@@ -125,6 +125,73 @@ function readPage({ root, file }) {
   }
 }
 
+// ---------- blocks ----------
+
+// The AI changes a page block by block: it sends only the new HTML of each block, keyed by its
+// data-aid, instead of rewriting the file or quoting the old text. The pages are written by the AI
+// and well-formed, so tags are matched by hand; anything unexpected is refused, never guessed.
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+const ATTRS = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`;
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const aidsIn = html => [...html.matchAll(/\sdata-aid\s*=\s*(["'])(.*?)\1/g)].map(m => m[2]);
+// Comments and the text of scripts and styles blanked out, at the same positions, so tags in them are not seen.
+const blank = html => html.replace(/<!--[\s\S]*?-->|(<(script|style|textarea|title)\b[^>]*>)([\s\S]*?)(?=<\/\2\s*>)/gi,
+  (m, open, _tag, text) => (open ? open + ' '.repeat(text.length) : ' '.repeat(m.length)));
+
+// Where the element with this data-aid starts and ends in the page.
+function findBlock(page, aid) {
+  const html = blank(page);
+  const opens = [...html.matchAll(new RegExp(`<([a-zA-Z][\\w:-]*)\\s${ATTRS}?\\bdata-aid\\s*=\\s*(["'])${escapeRe(aid)}\\2${ATTRS}>`, 'g'))];
+  if (opens.length !== 1) throw new Error(`data-aid="${aid}": ${opens.length ? 'used more than once' : 'not found'}. Edit the file instead.`);
+  const [open, name] = opens[0];
+  const tag = name.toLowerCase();
+  const start = opens[0].index;
+  if (VOID.has(tag) || open.endsWith('/>')) return { start, end: start + open.length };
+  // Every tag inside must be closed, so an element whose end tag was left out is not mistaken
+  // for a longer one.
+  const depth = new Map([[tag, 1]]);
+  const tags = new RegExp(`<(/?)([a-zA-Z][\\w:-]*)${ATTRS}>`, 'g');
+  tags.lastIndex = start + open.length;
+  for (let m; (m = tags.exec(html));) {
+    const t = m[2].toLowerCase();
+    if (!m[1]) {
+      if (!VOID.has(t) && !m[0].endsWith('/>')) depth.set(t, (depth.get(t) ?? 0) + 1);
+      continue;
+    }
+    depth.set(t, (depth.get(t) ?? 0) - 1);
+    if (depth.get(t) < 0) break;
+    if (t === tag && depth.get(t) === 0) {
+      if ([...depth.values()].some(d => d !== 0)) break;
+      return { start, end: m.index + m[0].length };
+    }
+  }
+  throw new Error(`data-aid="${aid}": could not find where it ends (a tag inside is not closed). Edit the file instead.`);
+}
+
+// Replace each block, all or nothing. Returns the data-aids the person should see as changed.
+function replaceBlocks(artifact, blocks) {
+  const html = readPage(artifact);
+  if (html === null) throw new Error('The page has not been written yet.');
+  let next = html;
+  const changed = [];
+  for (const [aid, value] of Object.entries(blocks)) {
+    if (typeof value !== 'string') throw new Error(`blocks.${aid} must be a string.`);
+    const block = value.trim();
+    if (block && !aidsIn(block).includes(aid)) {
+      throw new Error(`blocks.${aid}: keep data-aid="${aid}" on the new HTML so notes stay attached, or pass "" to remove the block.`);
+    }
+    const { start, end } = findBlock(next, aid);
+    next = next.slice(0, start) + block + next.slice(end);
+    changed.push(...aidsIn(block));
+  }
+  // The temporary name starts with a dot, so the folder watcher reloads the page only once.
+  const file = path.join(artifact.root, artifact.file);
+  const tmp = path.join(artifact.root, `.${artifact.file}.align-tmp`);
+  fs.writeFileSync(tmp, next);
+  fs.renameSync(tmp, file);
+  return changed;
+}
+
 function findArtifact(ref) {
   if (typeof ref !== 'string' || !ref) return null;
   if (state.artifacts[ref]) return state.artifacts[ref];
@@ -186,9 +253,18 @@ function publicItems(id, { all = false } = {}) {
     }));
 }
 
-function replyAnnotations(artifact, replies) {
-  if (!Array.isArray(replies) || replies.length === 0) throw new Error('replies must be a non-empty array.');
+function replyAnnotations(artifact, replies = [], blocks = {}) {
+  if (!Array.isArray(replies)) throw new Error('replies must be an array.');
+  if (!blocks || typeof blocks !== 'object' || Array.isArray(blocks)) throw new Error('blocks must be an object.');
+  if (!replies.length && !Object.keys(blocks).length) throw new Error('Pass replies, blocks, or both.');
+  const changed = Object.keys(blocks).length ? replaceBlocks(artifact, blocks) : [];
   return updateNotes(artifact.id, notes => {
+    // Blocks stay marked as changed until the AI changes blocks again after the next send.
+    if (changed.length) {
+      const round = notes.seqs.b ?? 0;
+      if (notes.changed?.round !== round) notes.changed = { round, aids: [] };
+      notes.changed.aids = [...new Set([...notes.changed.aids, ...changed])];
+    }
     const missing = [];
     for (const reply of replies) {
       const item = notes.items.find(i => i.id === reply?.id && i.messages.some(visible));
@@ -199,7 +275,10 @@ function replyAnnotations(artifact, replies) {
       if (reply.resolve === true) item.status = 'resolved';
       else if (reply.resolve === false) item.status = 'open';
     }
-    return { updated: replies.length - missing.length, missing, openAnnotations: openCount(notes) };
+    return {
+      updated: replies.length - missing.length, missing, openAnnotations: openCount(notes),
+      ...(changed.length ? { changedBlocks: changed.length } : {}),
+    };
   });
 }
 
@@ -229,7 +308,7 @@ function buildMessage(artifact, entries) {
     }
     lines.push(`   Note: ${message.text.replace(/\n/g, '\n   ')}`);
   });
-  lines.push('', 'Edit the file (it reloads by itself), then reply to each id with align_annotations. If something is unclear, ask there instead of guessing.');
+  lines.push('', 'Reply to each id with align_annotations, passing the changed blocks in `blocks`. If something is unclear, ask there instead of guessing.');
   // A new page is opened before it is written, so this is the first chance to notice.
   if (!html.includes('data-aid')) lines.push('The page has no data-aid yet: add one to every block worth commenting on, or notes come loose when you edit.');
   return lines.join('\n');
@@ -417,7 +496,7 @@ async function handleApi(req, res, id, rest) {
   }
   if (rest === 'state' && method === 'GET') {
     const notes = loadNotes(id);
-    return send(res, 200, { items: notes.items, lastError: notes.lastError ?? null });
+    return send(res, 200, { items: notes.items, lastError: notes.lastError ?? null, changed: notes.changed?.aids ?? [] });
   }
   if (method === 'GET') fail(404, 'not found');
 
@@ -578,8 +657,8 @@ const methods = {
       annotations: publicItems(artifact.id, { all: all === true }),
     };
   },
-  async 'annotations/reply'({ artifact: ref, replies, session }) {
-    return replyAnnotations(requireArtifact(ref, session), replies);
+  async 'annotations/reply'({ artifact: ref, replies, blocks, session }) {
+    return replyAnnotations(requireArtifact(ref, session), replies, blocks);
   },
   delivered: markDelivered,
 };

@@ -4,7 +4,7 @@
   "id": "align",
   "name": "Align",
   "author": "mashiro",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Align ideas with the AI: it writes a page, you annotate blocks or text on it, and your notes go back to the task.",
   "whenToUse": "Aligning on a plan, spec, architecture, design, UI mockup or options before or while building, or any explanation the person wants to mark up element by element.",
   "entry": "main.js",
@@ -38,7 +38,7 @@
     {
       "name": "align_annotations",
       "exposure": "startup",
-      "description": "read: list the open threads the person has sent. reply: answer threads after changing the page, or ask back; each reply shows under its note.",
+      "description": "read: list the open threads the person has sent. reply: change blocks of the page and answer threads in one call; each reply shows under its note.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -66,6 +66,11 @@
               },
               "required": ["id"]
             }
+          },
+          "blocks": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "reply: data-aid -> the block's full new HTML, keeping that data-aid; \"\" removes it. Shown to the person as changed."
           }
         },
         "required": ["action", "artifact"]

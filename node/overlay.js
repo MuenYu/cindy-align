@@ -20,6 +20,7 @@
   };
 
   let items = [];
+  let changed = []; // data-aids the AI changed in its latest round
   let lastError = null;
   let annotating = false;
   let panelOpen = store.get('panel', false);
@@ -88,6 +89,7 @@
       const data = await call('GET', 'state');
       items = data.items ?? [];
       lastError = data.lastError;
+      changed = data.changed ?? [];
       // Forget unsaved replies to threads that no longer exist.
       for (const key of Object.keys(typed)) {
         if (/^n\d+$/.test(key) && !items.some(i => i.id === key)) setTyped(key, '');
@@ -135,10 +137,10 @@
   :host { color-scheme: light dark; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
   .ui { --bg: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.12); --accent: #6d4aff; --accent-fg: #fff;
-        --draft: #b25e00; --ai: #0a7d4f; --shadow: 0 8px 28px rgba(0,0,0,.18); --soft: rgba(109,74,255,.08); }
+        --draft: #b25e00; --ai: #0a7d4f; --changed: #2f7de1; --shadow: 0 8px 28px rgba(0,0,0,.18); --soft: rgba(109,74,255,.08); }
   @media (prefers-color-scheme: dark) {
     .ui { --bg: #232326; --fg: #f2f2f4; --muted: #a1a1a8; --line: rgba(255,255,255,.14); --accent: #9b85ff; --accent-fg: #14121f;
-          --draft: #f0a24a; --ai: #4fd39b; --shadow: 0 8px 28px rgba(0,0,0,.55); --soft: rgba(155,133,255,.14); }
+          --draft: #f0a24a; --ai: #4fd39b; --changed: #7cb6ff; --shadow: 0 8px 28px rgba(0,0,0,.55); --soft: rgba(155,133,255,.14); }
   }
   .ui { color: var(--fg); font-size: 13px; line-height: 1.45; }
   button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 5px 10px; }
@@ -155,6 +157,7 @@
          background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); pointer-events: auto; }
   .bar .notice { color: var(--draft); padding: 0 4px; }
   .hl { position: fixed; pointer-events: none; border: 2px solid var(--accent); background: var(--soft); border-radius: 4px; }
+  .chg div { position: fixed; width: 3px; border-radius: 2px; background: var(--changed); pointer-events: none; }
   .marquee { position: fixed; pointer-events: none; border: 1px dashed var(--accent); background: var(--soft); display: none; }
   .hl .tag { position: absolute; left: -2px; top: -20px; background: var(--accent); color: var(--accent-fg); font-size: 11px;
              padding: 1px 6px; border-radius: 4px 4px 0 0; white-space: nowrap; }
@@ -198,6 +201,7 @@
   .toast.show { opacity: 1; }
 </style>
 <div class="ui">
+  <div class="chg"></div>
   <div class="hls"></div>
   <div class="marquee"></div>
   <div class="pins"></div>
@@ -321,10 +325,26 @@
     }
   }
 
+  // A bar left of each block the AI changed in its latest round; not of blocks inside another one.
+  function renderChanged() {
+    const layer = $('.chg');
+    layer.innerHTML = '';
+    const els = resolveAll(changed.map(aid => ({ aid })));
+    for (const el of els) {
+      if (els.some(other => other !== el && other.contains(el))) continue;
+      const rect = el.getBoundingClientRect();
+      if (!rect.height || rect.bottom < 0 || rect.top > innerHeight) continue;
+      const bar = document.createElement('div');
+      Object.assign(bar.style, { left: `${Math.max(2, rect.left - 8)}px`, top: `${rect.top + 2}px`, height: `${rect.height - 4}px` });
+      layer.appendChild(bar);
+    }
+  }
+
   function render() {
     renderBar();
     renderPanel();
     renderPins();
+    renderChanged();
   }
 
   let highlighted = { els: [], label: '' };
@@ -652,7 +672,7 @@
   let pinFrame = 0;
   const schedulePins = () => {
     if (pinFrame) return;
-    pinFrame = requestAnimationFrame(() => { pinFrame = 0; updateDrag(); drawHighlight(); renderPins(); });
+    pinFrame = requestAnimationFrame(() => { pinFrame = 0; updateDrag(); drawHighlight(); renderPins(); renderChanged(); });
   };
   addEventListener('scroll', schedulePins, true);
   addEventListener('resize', schedulePins);
