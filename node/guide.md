@@ -2,7 +2,7 @@ If `file` does not exist yet, write the page there; its folder exists. The sideb
 
 The person's notes arrive as a message starting with `[Align]`. For each round:
 
-- Make the changes and the replies in one `align_annotations` reply call. Put the full new HTML of each changed block in `blocks`, keyed by its `data-aid`; to add a block, replace a neighbour or the parent with the old and the new one. The person sees those blocks marked as changed. Edit the file only for what lies outside blocks, such as styles, and change only what the notes need; never rewrite the whole file.
+- Make the changes and the replies in one `align_annotations` reply call. Put the full new HTML of each changed block in `blocks`, keyed by its `data-aid`; to add a block, replace a neighbour or the parent with the old and the new one. The person sees those blocks marked as changed. Change only what the notes need. Edit the file directly only for what lies outside blocks, such as styles, or rewrite it when most of the page must change; such changes are not marked.
 - Reply once to each id: what changed, or your question. `resolve: true` only when settled; if your reply asks anything, leave it open.
 
 Once they are satisfied, summarise the result in chat if further work depends on it.

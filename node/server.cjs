@@ -259,12 +259,8 @@ function replyAnnotations(artifact, replies = [], blocks = {}) {
   if (!replies.length && !Object.keys(blocks).length) throw new Error('Pass replies, blocks, or both.');
   const changed = Object.keys(blocks).length ? replaceBlocks(artifact, blocks) : [];
   return updateNotes(artifact.id, notes => {
-    // Blocks stay marked as changed until the AI changes blocks again after the next send.
-    if (changed.length) {
-      const round = notes.seqs.b ?? 0;
-      if (notes.changed?.round !== round) notes.changed = { round, aids: [] };
-      notes.changed.aids = [...new Set([...notes.changed.aids, ...changed])];
-    }
+    // Marked as changed until the person sends their next notes.
+    if (changed.length) notes.changed = [...new Set([...(notes.changed ?? []), ...changed])];
     const missing = [];
     for (const reply of replies) {
       const item = notes.items.find(i => i.id === reply?.id && i.messages.some(visible));
@@ -323,6 +319,7 @@ function sendDrafts(artifact) {
       .filter(m => m.by === 'human' && m.state === 'draft')
       .map(message => ({ item, message })));
     if (entries.length === 0) return null;
+    notes.changed = []; // the person has seen the last round
     const text = buildMessage(artifact, entries);
     if (text.length > 60000) fail(400, 'This batch is too long. Remove a few notes and send again.');
     for (const { item, message } of entries) {
@@ -496,7 +493,7 @@ async function handleApi(req, res, id, rest) {
   }
   if (rest === 'state' && method === 'GET') {
     const notes = loadNotes(id);
-    return send(res, 200, { items: notes.items, lastError: notes.lastError ?? null, changed: notes.changed?.aids ?? [] });
+    return send(res, 200, { items: notes.items, lastError: notes.lastError ?? null, changed: notes.changed ?? [] });
   }
   if (method === 'GET') fail(404, 'not found');
 
