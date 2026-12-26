@@ -36,3 +36,7 @@ A bar left of a block marks what the AI changed last. The AI changes a page bloc
 Cindy selects the innermost HTML element under the pointer and identifies it by `id`. It cannot select anything inside an SVG. So while annotation is on, the overlay covers each SVG element that has a `data-aid` with a transparent HTML element of the same size, text and id, and gives HTML blocks their `data-aid` as `id`. Both are undone when it is turned off.
 
 Cindy has no signal for this mode. The overlay looks for the full-screen `<div>` Cindy adds under `<html>` (`apps/desktop/src/preload/browserCommentPreload.ts`, checked in 0.1.206). If a Cindy update changes that, comments still work, but a drawing can only be selected as a whole: update `isCindyLayer`.
+
+## License
+
+[MIT](LICENSE)
