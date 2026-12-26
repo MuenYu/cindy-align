@@ -1,10 +1,8 @@
 # Align
 
-Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you comment on it with Cindy's built-in annotation, and the AI changes the page, which reloads by itself, and answers in chat.
+Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you comment on it with Cindy's built-in annotation, and the AI changes the page, which reloads by itself, and answers in chat.
 
-To install or update the development copy, clone or pull this repo on each machine, then ask Cindy to run `ghost_forge_install` on the clone. The Cindy marketplace reviews each submitted version and requires an icon (`assets/icon.png`, at most 180 KiB, exported from `assets/icon.svg`).
-
-Moved out of `MuenYu/dotfiles` with its history; PR numbers in older commits refer to that repo.
+Install Align from the Cindy marketplace. To run a development copy instead, clone [this repo](https://github.com/MuenYu/cindy-align), then ask Cindy to run `ghost_forge_install` on the clone. The Cindy marketplace reviews each submitted version and requires an icon (`assets/icon.png`, at most 180 KiB, exported from `assets/icon.svg`).
 
 ## How it works
 
@@ -19,6 +17,7 @@ Agent ──align_open(name)──▶ main.js ──node.request──▶ node/s
                        comments in the chat input, sent as your message
 ```
 
+- `LISTING.md`: introduction shown on the plugin's details page in Cindy.
 - `ghost.json`: tools `align_open` / `align_edit`, `preview` limited to `127.0.0.1`, resident Node worker.
 - `main.js`: sandboxed logic page. Routes tool calls to the worker and opens the sidebar tab.
 - `node/server.cjs`: HTTP server. State in `~/.align/state.json`; the port is persisted so tabs left open survive a Cindy restart. Pages created by name are in `~/.align/artifacts/`. (`~/.align/annotations/` holds notes from versions before 0.9 and is no longer read.)
