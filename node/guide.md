@@ -7,22 +7,22 @@ The person's notes arrive as a message starting with `[Align]`. For each round:
 
 Once they are satisfied, summarise the result in chat if further work depends on it.
 
-The page makes your understanding inspectable, so the person can point at exactly what is wrong, unclear or missing. Content, structure and style are your call.
+The page exists so that you and the person understand each other quickly and without ambiguity. Use any form of content that serves this, interactive or not; nothing is off limits. The rest is only what you cannot know about how the page is shown and annotated.
 
 ## Page
 
-- The person can only point at text and at elements with a `data-aid`. Put one on every block worth commenting on (title, sections, cards, list items, table rows, diagram nodes, options): short, semantic, e.g. `option-b`. Keep ids unchanged across revisions so notes stay attached; never reuse one for different content.
-- Give each assumption, open question, alternative with its trade-offs, and doubt its own block.
-- Show visual or structural topics: mockups, diagrams (inline SVG or HTML/CSS), tables, timelines, before/after.
-- Must read well at 400–700 px wide. Keep `position: fixed` content out of the bottom-right corner (toolbar).
-- Put assets beside the page and reference them relatively. Remote CDN scripts and fonts work.
+- The person can only point at text and at elements with a `data-aid`. Put one on every block worth commenting on, including each assumption, open question and option: short, semantic, e.g. `option-b`. Keep ids unchanged across revisions so notes stay attached; never reuse one for different content.
+- Only notes reach you, not what the person clicks or types in the page. A note on a block carries just its `data-aid`; a note on selected text carries the text. So show any result you need back as selectable text.
+- Every change reloads the page; keep state that should survive in `sessionStorage`.
+- `blocks` finds only elements in the HTML source, not ones created by scripts.
+- The sidebar is 400–700 px wide, with a toolbar fixed in the bottom-right corner.
+- Relative assets beside the page and remote CDNs both work.
 
 ## Style
 
-Plain semantic HTML is already styled, with light and dark themes. Restyle elements only when the content needs it.
+Plain semantic HTML is already styled, with light and dark themes. Your own CSS overrides it.
 
 - Never set width, margin, padding, font or background on `html` or `body`. Only exception: `body { max-width: none }` for full-width layouts.
-- Wrap tables wider than about 600 px in `<div style="overflow-x:auto">`.
 - Classes: `callout` + tone (start with a `<strong>` title), `badge` + tone, `card` (+ `recommended` for your pick), `grid` (side-by-side cards that stack when narrow), `lead` (intro), `muted`.
-- Tones, only for these meanings: `decide` (the person must decide or answer), `risk` (risk, objection, cost), `agree` (settled), `change` (what changed, e.g. a summary of this round), `note` (neutral).
-- Your own CSS overrides the base. Use its colour tokens so dark mode works: `--a-bg`, `--a-surface`, `--a-fg`, `--a-muted`, `--a-line`, `--a-accent`, `--a-<tone>-fg|bg|line` (not for `note`). If you must hard-code colours, set text and background together and add `:root { color-scheme: light }`.
+- Tones, only for these meanings: `decide` (the person must decide or answer), `risk` (risk, objection, cost), `agree` (settled), `change` (what changed), `note` (neutral).
+- Colour tokens that follow the theme: `--a-bg`, `--a-surface`, `--a-fg`, `--a-muted`, `--a-line`, `--a-accent`, `--a-<tone>-fg|bg|line` (not for `note`). If you hard-code colours instead, add `:root { color-scheme: light }`.
