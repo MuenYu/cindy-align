@@ -2,7 +2,7 @@
 
 Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you comment on it with Cindy's built-in annotation, and the AI changes the page, which reloads by itself, and answers in chat.
 
-Not published to the Cindy marketplace. To install or update it, clone or pull this repo on each machine, then ask Cindy to run `ghost_forge_install` on the clone.
+To install or update the development copy, clone or pull this repo on each machine, then ask Cindy to run `ghost_forge_install` on the clone. The Cindy marketplace reviews each submitted version and requires an icon (`assets/icon.png`, at most 180 KiB, exported from `assets/icon.svg`).
 
 Moved out of `MuenYu/dotfiles` with its history; PR numbers in older commits refer to that repo.
 
@@ -24,7 +24,7 @@ Agent ──align_open(name)──▶ main.js ──node.request──▶ node/s
 - `node/server.cjs`: HTTP server. State in `~/.align/state.json`; the port is persisted so tabs left open survive a Cindy restart. Pages created by name are in `~/.align/artifacts/`. (`~/.align/annotations/` holds notes from versions before 0.9 and is no longer read.)
 - `node/overlay.js`: injected into the page. Reloads it, marks changed blocks, and makes blocks selectable for Cindy's annotation (below).
 - `node/guide.md`: how the AI should write a page. `align_open` is called before the page is written and returns it, once per task, so the AI always has it in time.
-- `node/waiting.html`: shown in the sidebar until the page file exists.
+- `node/waiting.html`: animated page outline shown in the sidebar until the page file exists.
 
 ## Usage
 

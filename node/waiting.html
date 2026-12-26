@@ -3,7 +3,31 @@
 <meta name="align-waiting">
 <title>Align</title>
 <link rel="stylesheet" href="__align/base.css">
-<p class="muted">The AI is writing this page. It appears here when it is ready.</p>
+<style>
+  /* A page outline whose blocks draw in one after another, then clear and repeat. */
+  body { min-height: 100vh; box-sizing: border-box; display: grid; place-content: center; justify-items: center; gap: 1.5rem; text-align: center; }
+  p { margin: 0; }
+  .sheet { width: 11rem; box-sizing: border-box; padding: 1.1rem; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); }
+  .sheet i { grid-column: 1 / -1; height: .5rem; border-radius: 4px; background: var(--a-line); transform-origin: left; animation: draw 4s ease-out calc(var(--n) * .3s) infinite backwards; }
+  .sheet .title { width: 55%; height: .7rem; background: var(--a-accent); }
+  .sheet .short { width: 70%; }
+  .sheet .box { grid-column: auto; height: 2.8rem; border-radius: 6px; }
+  @keyframes draw {
+    0% { transform: scaleX(0); opacity: 1; }
+    12%, 50% { transform: none; opacity: 1; }
+    60%, 100% { transform: none; opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .sheet i { animation: none; } }
+</style>
+<div class="sheet" aria-hidden="true">
+  <i class="title" style="--n:0"></i>
+  <i style="--n:1"></i>
+  <i class="short" style="--n:2"></i>
+  <i class="box" style="--n:3"></i>
+  <i class="box" style="--n:4"></i>
+  <i style="--n:5"></i>
+</div>
+<p class="muted" role="status">The AI is writing this page. It appears here when it is ready.</p>
 <script>
   // Checked on every connection too: the page may have been written while this tab was not connected.
   const check = async () => {
