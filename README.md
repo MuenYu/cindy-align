@@ -2,7 +2,9 @@
 
 Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you comment on it with Cindy's built-in annotation, and the AI changes the page, which reloads by itself, and answers in chat.
 
-Not published. Synced between machines by this dotfiles repo; install it on each machine from the deployed copy at `~/.config/cindy/plugins/align` by asking Cindy to run `ghost_forge_install` on that folder.
+Not published to the Cindy marketplace. To install or update it, clone or pull this repo on each machine, then ask Cindy to run `ghost_forge_install` on the clone.
+
+Moved out of `MuenYu/dotfiles` with its history; PR numbers in older commits refer to that repo.
 
 ## How it works
 
