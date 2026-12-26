@@ -46,7 +46,7 @@
     /* A centred reading column: wide enough for tables and side-by-side cards, narrow
        enough that a line of prose stays easy to follow. Padding grows with the window. */
     max-width: 48rem;
-    padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 5vw, 3rem) 6rem; /* bottom room for the toolbar */
+    padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 5vw, 3rem);
     font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
       "Noto Sans CJK SC", "Segoe UI", "Helvetica Neue", sans-serif;
     overflow-wrap: break-word;

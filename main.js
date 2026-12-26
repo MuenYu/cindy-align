@@ -1,31 +1,7 @@
-// Align logic page: bridges Agent tool calls and the Node worker, and delivers the
-// person's annotations back to the task that opened the page.
+// Align logic page: bridges Agent tool calls and the Node worker.
 
-function nodeRequest(method, params, options = {}) {
-  return cindy.node.request({ method, params, timeoutMs: 30000, ...options });
-}
-
-// Deliver one batch to the task that owns the page, then report the outcome to the worker.
-// If reporting fails the batch stays pending and is resent later with the same requestKey.
-async function deliver({ requestKey, session, text }) {
-  const outcome = await sendToTask(session, requestKey, text);
-  await nodeRequest('delivered', { requestKey, ...outcome }).catch(() => {});
-}
-
-async function sendToTask(session, requestKey, text) {
-  const target = await cindy.targets.resolve({ session }).catch(error => ({ error }));
-  if (target?.error) return { ok: false, errorCode: 'SEND_FAILED', message: target.error.message ?? String(target.error) };
-  if (target?.kind !== 'task' && target?.kind !== 'bot') {
-    return { ok: false, errorCode: 'TARGET_UNAVAILABLE', message: 'The task that opened this page is no longer available. Ask the AI to open it again in a new task.' };
-  }
-  try {
-    const sent = await cindy.targets.send({ target: { kind: target.kind, id: target.id }, requestKey, text, delivery: 'queue' });
-    if (sent?.accepted === true) return { ok: true };
-    return { ok: false, errorCode: sent?.errorCode ?? 'SEND_FAILED', message: sent?.message ?? 'Delivery failed.' };
-  } catch (error) {
-    // The send may have reached Cindy before failing: never treat it as safe to resend.
-    return { ok: false, errorCode: 'DELIVERY_UNCERTAIN', message: error?.message ?? String(error) };
-  }
+function nodeRequest(method, params) {
+  return cindy.node.request({ method, params, timeoutMs: 30000 });
 }
 
 async function handleTool(msg) {
@@ -56,24 +32,16 @@ async function handleTool(msg) {
     });
   }
 
-  if (msg.tool === 'align_annotations') {
-    const method = args.action === 'reply' ? 'annotations/reply' : args.action === 'read' ? 'annotations/read' : null;
-    if (!method) return fail('INVALID_ARGS', 'action must be read or reply.');
-    const result = await nodeRequest(method, {
-      artifact: args.artifact, all: args.all, replies: args.replies, blocks: args.blocks, session: ctx.session_id,
-    });
-    if (!result.ok) return fail('ANNOTATIONS_FAILED', result.message ?? 'Align could not complete the request.');
-    return reply({ ok: true, result: result.result });
+  if (msg.tool === 'align_edit') {
+    const edited = await nodeRequest('edit', { artifact: args.artifact, blocks: args.blocks, session: ctx.session_id });
+    if (!edited.ok) return fail('EDIT_FAILED', edited.message ?? 'Align could not change the page.');
+    return reply({ ok: true, result: edited.result });
   }
 
   return fail('UNKNOWN_TOOL', `Unknown tool ${msg.tool}.`);
 }
 
 cindy.onHostMessage(async msg => {
-  if (msg.type === 'event' && msg.name === 'node-notification' && msg.method === 'align/send') {
-    await deliver(msg.params ?? {});
-    return;
-  }
   if (msg.type === 'tool-call') {
     await handleTool(msg).catch(error =>
       cindy.send({ type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'ALIGN_ERROR', message: error?.message ?? String(error) }));

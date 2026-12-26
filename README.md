@@ -1,6 +1,6 @@
 # Align
 
-Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you select blocks (one or several at once) or text on it, write annotations, and send them back to the task. The AI edits the page (it reloads by itself) and replies under each annotation.
+Personal Cindy plugin for aligning ideas with the AI. The AI writes an HTML page; you comment on it with Cindy's built-in annotation, and the AI changes the page, which reloads by itself, and answers in chat.
 
 Not published. Synced between machines by this dotfiles repo; install it on each machine from the deployed copy at `~/.config/cindy/plugins/align` by asking Cindy to run `ghost_forge_install` on that folder.
 
@@ -8,30 +8,30 @@ Not published. Synced between machines by this dotfiles repo; install it on each
 
 ```
 Agent ──align_open(name)──▶ main.js ──node.request──▶ node/server.cjs (127.0.0.1:47860)
-                              │                          │ serves the page folder, injects node/overlay.js,
-                              │ cindy.preview(url)       │ stores annotations, pushes SSE reload/state
-                              ▼                          ▼
-                     task sidebar browser ◀──────── page + overlay
-                              │ "Send to AI"
-                              ▼
-   server ──notification align/send──▶ main.js ──cindy.targets.send──▶ same task (queued user message)
+      ──align_edit(blocks)─▶    │                          │ serves the page folder, injects node/overlay.js,
+                                │ cindy.preview(url)       │ replaces blocks, pushes reloads (SSE)
+                                ▼                          ▼
+                       task sidebar browser ◀──────── page + overlay
+                                │ Cindy's annotation
+                                ▼
+                       comments in the chat input, sent as your message
 ```
 
-- `ghost.json`: tools `align_open` / `align_annotations`, `preview` limited to `127.0.0.1`, `agent.tasks` + `agent.targets` for delivering annotations, resident Node worker.
-- `main.js`: sandboxed logic page. Routes tool calls to the worker, opens the sidebar tab, and delivers annotation batches to the task with an idempotent `requestKey`.
-- `node/server.cjs`: HTTP server and annotation store. State in `~/.align/` (`state.json`, `annotations/<id>.json`). The port is persisted so tabs left open survive a Cindy restart.
-- `node/overlay.js`: UI injected into the page inside a shadow root. `A` toggles block picking (click for one, drag a box for several), selecting text offers a quote annotation, `⌘↵` saves a draft, `⌘⇧↵` sends all drafts.
-- `node/guide.md`: how the AI should write a page. `align_open` is called before the page is written and returns it, so the AI always has it in time; there is no skill to skip. It is returned once per task: reopening a page in the same task does not repeat it.
+- `ghost.json`: tools `align_open` / `align_edit`, `preview` limited to `127.0.0.1`, resident Node worker.
+- `main.js`: sandboxed logic page. Routes tool calls to the worker and opens the sidebar tab.
+- `node/server.cjs`: HTTP server. State in `~/.align/state.json`; the port is persisted so tabs left open survive a Cindy restart. Pages created by name are in `~/.align/artifacts/`. (`~/.align/annotations/` holds notes from versions before 0.9 and is no longer read.)
+- `node/overlay.js`: injected into the page. Reloads it, marks changed blocks, and makes blocks selectable for Cindy's annotation (below).
+- `node/guide.md`: how the AI should write a page. `align_open` is called before the page is written and returns it, once per task, so the AI always has it in time.
 - `node/waiting.html`: shown in the sidebar until the page file exists.
 
-Start with `$align <topic>`, or just ask to align on something.
+## Usage
 
-## Usage in the page
+Start with `$align <topic>`, or just ask to align on something. Then turn on annotation in the sidebar browser's toolbar, click what you mean, and type or dictate a comment. Comments collect in the chat input; send them like any message.
 
-- **✎ Annotate** (or `A`): hover highlights a block (an element with a `data-aid`); click it to write a note. `Esc` cancels.
-- **Drag a box** in the same mode to put one note on several blocks (up to 50). It takes the blocks inside it, plus the innermost ones it covers in part; anything it only grazes is ignored. Scrolling while dragging extends the box; `Esc` discards it.
-- **Select text**: an "Annotate selection" button appears; the note keeps the quote. This also works where the AI gave no `data-aid`.
-- **💬**: list of threads, replies, resolve/reopen, page-level notes.
-- **Send to AI**: sends all drafts as one message. Notes stay drafts until you send.
-- A bar left of a block marks what the AI changed since you last sent notes. The AI changes a page block by block: `align_annotations` reply takes the new HTML of each block by `data-aid`, so it never rewrites the whole file.
-- If the AI changes the file while you are typing, the reload waits and the toolbar shows "Page updated · Reload". Unsaved text, including an open note, survives the reload.
+A bar left of a block marks what the AI changed last. The AI changes a page block by block: `align_edit` takes the new HTML of each block by `data-aid`, so it never rewrites the whole file.
+
+## Selecting blocks with Cindy's annotation
+
+Cindy selects the innermost HTML element under the pointer and identifies it by `id`. It cannot select anything inside an SVG. So while annotation is on, the overlay covers each SVG element that has a `data-aid` with a transparent HTML element of the same size, text and id, and gives HTML blocks their `data-aid` as `id`. Both are undone when it is turned off.
+
+Cindy has no signal for this mode. The overlay looks for the full-screen `<div>` Cindy adds under `<html>` (`apps/desktop/src/preload/browserCommentPreload.ts`, checked in 0.1.206). If a Cindy update changes that, comments still work, but a drawing can only be selected as a whole: update `isCindyLayer`.

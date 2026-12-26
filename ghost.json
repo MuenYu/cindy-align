@@ -4,8 +4,8 @@
   "id": "align",
   "name": "Align",
   "author": "mashiro",
-  "version": "0.8.0",
-  "description": "Align ideas with the AI: it writes a page, you annotate blocks or text on it, and your notes go back to the task.",
+  "version": "0.9.0",
+  "description": "Align ideas with the AI: it writes a page, you comment on it with Cindy's annotation, and it changes the page.",
   "whenToUse": "Aligning on a plan, spec, architecture, design, UI mockup or options before or while building, or any explanation the person wants to mark up element by element.",
   "entry": "main.js",
   "launch": "resident",
@@ -14,16 +14,12 @@
   "preview": {
     "hosts": ["127.0.0.1"]
   },
-  "agent": {
-    "tasks": true,
-    "targets": true
-  },
   "showTaskPreferences": false,
   "tools": [
     {
       "name": "align_open",
       "exposure": "startup",
-      "description": "Align with the person through an HTML page they annotate in this task's sidebar. Call it before writing the page: it returns the file to write and how to write it. Also reopens an existing page whose tab was closed.",
+      "description": "Align with the person through an HTML page in this task's sidebar, which they comment on with Cindy's annotation. Call it before writing the page: it returns the file to write and how to write it. Also reopens an existing page whose tab was closed.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -36,44 +32,23 @@
       }
     },
     {
-      "name": "align_annotations",
+      "name": "align_edit",
       "exposure": "startup",
-      "description": "read: list the open threads the person has sent. reply: change blocks of the page and answer threads in one call; each reply shows under its note.",
+      "description": "Change blocks of an Align page without rewriting the file, e.g. after comments on it.",
       "parameters": {
         "type": "object",
         "properties": {
-          "action": {
-            "type": "string",
-            "enum": ["read", "reply"]
-          },
           "artifact": {
             "type": "string",
-            "description": "Artifact id, or the page's absolute path."
-          },
-          "all": {
-            "type": "boolean",
-            "description": "read: include resolved threads."
-          },
-          "replies": {
-            "type": "array",
-            "description": "reply: one per thread.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string", "description": "e.g. n3" },
-                "text": { "type": "string", "description": "What changed, or your question." },
-                "resolve": { "type": "boolean", "description": "true only when settled." }
-              },
-              "required": ["id"]
-            }
+            "description": "Artifact id, or the page's URL or absolute path."
           },
           "blocks": {
             "type": "object",
             "additionalProperties": { "type": "string" },
-            "description": "reply: data-aid -> the block's full new HTML, keeping that data-aid; \"\" removes it. Shown to the person as changed."
+            "description": "data-aid -> the block's full new HTML, keeping that data-aid; \"\" removes it. Shown to the person as changed."
           }
         },
-        "required": ["action", "artifact"]
+        "required": ["artifact", "blocks"]
       }
     }
   ],
