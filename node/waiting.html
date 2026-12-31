@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="align-waiting">
 <title>Align</title>
 <link rel="stylesheet" href="__align/base.css">
@@ -34,7 +35,12 @@
     const html = await (await fetch(location.href)).text();
     if (!html.includes('name="align-waiting"')) location.reload();
   };
-  const events = new EventSource('__align/events');
-  events.onopen = check;
-  events.addEventListener('reload', check);
+  // On the phone nothing arrives by itself: see connect() in overlay.js.
+  if (location.port === '{{port}}') {
+    const events = new EventSource('__align/events');
+    events.onopen = check;
+    events.addEventListener('reload', check);
+  } else {
+    document.querySelector('[role=status]').textContent = 'The AI is writing this page. Close it and open it again in a moment.';
+  }
 </script>

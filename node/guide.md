@@ -15,8 +15,8 @@ The page exists so that you and the person understand each other quickly and wit
 - What the person clicks or types in the page does not reach you, except as far as it shows in the screenshot of a comment.
 - Every change reloads the page; keep state that should survive in `sessionStorage`.
 - `blocks` finds only elements in the HTML source, not ones created by scripts.
-- The sidebar is 400–700 px wide.
-- Relative assets beside the page and remote CDNs both work.
+- The sidebar is 400–700 px wide, a phone about 380 px. The person can open the page on their phone from the card in the chat; there it does not reload by itself: they close it and open it again.
+- Put scripts, styles, fonts and images beside the page and link them relatively. Remote ones, such as from a CDN, do not load on the person's phone.
 
 ## Style
 

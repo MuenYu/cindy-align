@@ -292,11 +292,13 @@ function injectOverlay(page, artifact, isPage) {
   let html = page;
   const head = /<head\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const headAt = head ? head.index + head[0].length : 0;
-  const style = `<link rel="stylesheet" href="/a/${artifact.id}/__align/base.css" data-align-base>`;
+  // Without a viewport the phone lays the page out about 980 px wide. The page's own, further down, wins.
+  const style = '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<link rel="stylesheet" href="/a/${artifact.id}/__align/base.css" data-align-base>`;
   html = html.slice(0, headAt) + style + html.slice(headAt);
   const last = lastChanges.get(artifact.id);
   const changed = JSON.stringify(isPage && last?.html === page ? last.aids : []).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  const tag = `<script src="/a/${artifact.id}/__align/overlay.js" data-align="${artifact.id}" data-changed="${changed}" defer></script>`;
+  const tag = `<script src="/a/${artifact.id}/__align/overlay.js" data-align="${artifact.id}" data-port="${state.port}" data-changed="${changed}" defer></script>`;
   const at = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
   return at >= 0 ? html.slice(0, at) + tag + html.slice(at) : html + tag;
 }
@@ -332,7 +334,9 @@ async function handle(req, res) {
   if (rel === '' || rel.endsWith('/')) rel += rel === '' ? artifact.file : 'index.html';
   const file = path.resolve(artifact.root, rel);
   const real = await fsp.realpath(file).catch(() => null);
-  if (!real && rel === artifact.file) return send(res, 200, await fsp.readFile(WAITING_FILE), MIME['.html']);
+  if (!real && rel === artifact.file) {
+    return send(res, 200, (await fsp.readFile(WAITING_FILE, 'utf8')).replace('{{port}}', state.port), MIME['.html']);
+  }
   if (!real || (real !== artifact.root && !real.startsWith(artifact.root + path.sep))) {
     return send(res, 404, 'not found', 'text/plain');
   }
@@ -407,6 +411,12 @@ function requireArtifact(ref, session) {
 
 const methods = {
   open: openArtifact,
+  async url({ id }) {
+    const artifact = state.artifacts[id];
+    if (!artifact) throw new Error('Unknown page. Ask the AI to open it again.');
+    await ensureServer();
+    return { url: artifactUrl(artifact) };
+  },
   async edit({ artifact, blocks, session }) {
     return replaceBlocks(requireArtifact(artifact, session), blocks);
   },
