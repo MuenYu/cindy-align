@@ -1,11 +1,11 @@
 {
   "schemaVersion": 3,
-  "minCindyVersion": "0.1.174",
+  "minCindyVersion": "0.1.216",
   "id": "align",
   "name": "Align",
   "author": "mashiro",
-  "version": "0.10.1",
-  "releaseNotes": "The plugin details now explain how to start and link to the source code at github.com/MuenYu/cindy-align.",
+  "version": "0.11.0",
+  "releaseNotes": "You can now open Align pages in Cindy on your phone, while your computer is on: tap Open page on the card in the chat. On the phone, close the page and open it again to see the AI's latest changes. This update asks for one new permission, showing cards in the chat, which holds that button. For a page made earlier, ask the AI to open it again to get the card.",
   "readme": { "en": "LISTING.md" },
   "icon": "assets/icon.png",
   "description": "Align ideas with the AI: it writes a page, you comment on it with Cindy's annotation, and it changes the page.",
@@ -17,6 +17,7 @@
   "preview": {
     "hosts": ["127.0.0.1"]
   },
+  "card": {},
   "showTaskPreferences": false,
   "tools": [
     {

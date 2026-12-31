@@ -19,7 +19,7 @@ Agent ──align_open(name)──▶ main.js ──node.request──▶ node/s
 
 - `LISTING.md`: introduction shown on the plugin's details page in Cindy.
 - `ghost.json`: tools `align_open` / `align_edit`, `preview` limited to `127.0.0.1`, resident Node worker.
-- `main.js`: sandboxed logic page. Routes tool calls to the worker and opens the sidebar tab.
+- `main.js`: sandboxed logic page. Routes tool calls to the worker, opens the sidebar tab, and shows the card that opens the page on the phone (below).
 - `node/server.cjs`: HTTP server. State in `~/.align/state.json`; the port is persisted so tabs left open survive a Cindy restart. Pages created by name are in `~/.align/artifacts/`. (`~/.align/annotations/` holds notes from versions before 0.9 and is no longer read.)
 - `node/overlay.js`: injected into the page. Reloads it, marks changed blocks, and makes blocks selectable for Cindy's annotation (below).
 - `node/guide.md`: how the AI should write a page. `align_open` is called before the page is written and returns it, once per task, so the AI always has it in time.
@@ -30,6 +30,14 @@ Agent ──align_open(name)──▶ main.js ──node.request──▶ node/s
 Start with `$align <topic>`, or just ask to align on something. Then turn on annotation in the sidebar browser's toolbar, click what you mean, and type or dictate a comment. Comments collect in the chat input; send them like any message.
 
 A bar left of a block marks what the AI changed last. The AI changes a page block by block: `align_edit` takes the new HTML of each block by `data-aid`, so it never rewrites the whole file.
+
+## On the phone
+
+`align_open` shows a card with an *Open page* button. Clicked on the phone, the event carries a `mobilePageId`; passed to `cindy.preview`, it opens the page there. Cindy on the computer fetches each file and the phone serves the copies from its own local server, so:
+
+- The live-reload stream cannot work. The overlay sees that the port is not Align's and does not connect; closing the page and opening it again fetches it anew. Newer versions of the phone app also have a reload button.
+- Cindy's content security policy blocks remote scripts, styles, fonts and images.
+- There is no annotation. A screenshot can be drawn on in the chat input.
 
 ## Selecting blocks with Cindy's annotation
 

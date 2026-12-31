@@ -3,7 +3,7 @@
 (() => {
   // Only the top page; frames embedded in it (e.g. comparisons) are part of the page.
   if (window.top !== window) return;
-  const { align: id, changed: changedJson } = document.currentScript?.dataset ?? {};
+  const { align: id, port, changed: changedJson } = document.currentScript?.dataset ?? {};
   if (!id) return;
   const changed = new Set(JSON.parse(changedJson));
   const scrollKey = `align:${id}:scroll`;
@@ -24,6 +24,9 @@
   }
 
   function connect() {
+    // On the phone, Cindy serves a copy of the page from the phone itself. It passes on only finished
+    // responses, never a stream, and keeps what it loaded: the person closes the page and opens it again.
+    if (location.port !== port) return;
     const events = new EventSource(`/a/${id}/__align/events`);
     events.addEventListener('reload', reload);
     // A reconnect may have missed a reload event while the page was disconnected.
